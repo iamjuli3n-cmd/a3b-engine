@@ -1,0 +1,41 @@
+# Poids du modèle : jamais dans le repo
+*.gguf
+*.safetensors
+*.bin
+models/
+
+# Build
+build/
+build-*/
+out/
+*.o
+*.obj
+*.a
+*.lib
+*.so
+*.dll
+*.exe
+*.pdb
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+*.egg-info/
+.pytest_cache/
+
+# Profils et dumps (volumineux, régénérables)
+*.nsys-rep
+*.ncu-rep
+*.sqlite
+dumps/
+
+# Éditeurs / OS
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+
+# Réglages locaux de Claude Code
+.claude/settings.local.json

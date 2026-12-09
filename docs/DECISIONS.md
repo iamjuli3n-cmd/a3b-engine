@@ -1,0 +1,88 @@
+# Décisions d'architecture et de projet
+
+Format : contexte, options, choix, raison. Les décisions D-001 à D-018 sont issues de la séance de cadrage (« grilling ») du 2026-12-09.
+
+---
+
+## D-001 — Machine cible
+- **Contexte** : le premier CLAUDE.md a été rédigé sur un portable (RTX 4060 Laptop 8 Go, 16 Go de RAM) qui n'est pas la cible.
+- **Choix** : la cible est la tour (RTX 4060 Ti 16 Go, Ryzen 5 5600X, 32 Go DDR4-3600). Le portable sert uniquement à préparer.
+- **Raison** : sur le portable, le cœur Q4 (~21 Go) ne tient pas dans VRAM + RAM. Le régime de performance serait tout autre, et les profils fausseraient les conclusions.
+
+## D-002 — Moteur from scratch plutôt que fork de llama.cpp
+- **Options** : (a) fork de llama.cpp avec les leviers 1 à 3 ; (b) moteur dédié from scratch.
+- **Choix** : (b). llama.cpp sert de référence de qualité et de baseline.
+- **Raison** : le but principal est d'apprendre, et on vise le maximum de tok/s, pas un débit « suffisant ». Un moteur dédié (un modèle, batch 1, graphe statique) permet des optimisations hors de portée de ggml : fusion de couches entières, kernels persistants, ordonnancement CPU/GPU sur mesure.
+- **Coût accepté** : ~7 à 12 mois à ~8-10 h par semaine.
+
+## D-003 — Référence Python avant le C++ (phase 1.5)
+- **Choix** : l'utilisateur écrit une implémentation lente en PyTorch/numpy qui lit le GGUF.
+- **Raison** : c'est là qu'on apprend la théorie (lecture du code officiel ligne par ligne), et elle devient l'oracle des tests de kernels.
+
+## D-004 — Mode de collaboration
+- **Choix** :
+  - L'utilisateur écrit la référence Python et au moins un kernel par famille, et prend les décisions.
+  - Claude écrit l'outillage et le boilerplate, et fait les explications et les revues.
+  - Un document de cours accompagne chaque feature (`docs/cours/`).
+  - Rien n'est mergé que l'utilisateur ne sache expliquer.
+  - Aucun co-auteur Claude dans git, et les push se font au nom de l'utilisateur.
+- **Raison** : apprentissage, et projet vitrine personnel.
+
+## D-005 — OS : Ubuntu 24.04 LTS en dual-boot sur le SSD unique
+- **Options** : (a) dual-boot Linux ; (b) Windows natif ; (c) WSL2 ; (d) Linux sur une clé USB.
+- **Choix** : (a), sur une partition de ≥ 250 Go prise sur le SSD unique. Portage Windows natif après la v1 (phase 5).
+- **Raison** : outillage complet (nsys/ncu, perf, hugepages, mlock) et pas de surcoût du pilote WDDM.
+  - WSL2 ajoute une couche, avec un mmap lent depuis NTFS et un ncu restreint.
+  - Une clé USB est 10 à 50 fois plus lente que le NVMe et s'use vite, ce qui fausserait les benchs (mmap du modèle, PLE lu à la demande).
+  - Une partition sur le même NVMe a les mêmes performances qu'un disque dédié.
+
+## D-006 — Rythme
+- **Choix** : ~8-10 h par semaine, un jalon visible toutes les ~2 semaines.
+
+## D-007 — Un seul fichier de poids : Q4_K_M de ggml-org
+- **Options** : Q4_K_M de ggml-org (surtout Q4_K/Q6_K, PLE en IQ4_NL, MTP séparé) ou UD-Q4_K_XL d'Unsloth (types mélangés).
+- **Choix** : Q4_K_M de ggml-org (+ sidecar MTP). Contenu exact à vérifier en phase 0.
+- **Raison** : chaque type de quantification supplémentaire est un kernel de plus à écrire et à valider.
+
+## D-008 — Pas de référence Q8_0
+- **Choix** : la qualité se vérifie contre llama.cpp sur **le même fichier Q4_K_M** (top-1 ≥ 99,5 %, KLD < 1e-4).
+- **Raison** : l'objectif est de prouver que l'optimisation ne dégrade rien. Une référence Q8_0 ne sert qu'à comparer des quantifications entre elles, ce qui est hors périmètre puisque D-007 fige le format. On économise ~51 Go et un long téléchargement. On la reprendra seulement si on change un jour de quantification.
+
+## D-009 — Usage et contexte
+- **Choix** : agent de code exécutant, depuis Claude Code, des tickets cadrés par Opus. Optimisé pour **64K**, supporté jusqu'à 128K. Texte seul.
+- **Raison** : avec des tickets bien cadrés, 64K suffit en général. Le socle fixe de Claude Code fait ~15-25K tokens (non vérifié). Le KV coûte ~20 Ko par token en fp16 (calcul maison), donc chaque Go de contexte retire de la VRAM aux experts.
+
+## D-010 — Niveau de thinking
+- **Choix** : le moteur supporte tous les niveaux. Le niveau par défaut sera choisi par la mesure (qualité et temps total par ticket).
+- **Raison** : pour un ticket bien spécifié, low/off peut suffire et génère beaucoup moins de tokens.
+
+## D-011 — Baseline et critère de réussite
+- **Choix** : baseline = llama.cpp réglé sur un commit figé, re-benché à chaque jalon. Ollama apparaît à titre indicatif seulement. Réussite = ≥ +10 % en décodage face au llama.cpp de la même date, à qualité égale.
+- **Pas de critère d'abandon** : le projet continue même sans gain garanti (apprentissage + vitrine). Le gain futur de llama.cpp est de toute façon imprévisible.
+
+## D-012 — Métriques
+- **Choix** : la métrique phare est le décodage tok/s, en batch 1, à 32K. Métriques secondaires : prefill tok/s et TTFT avec cache de préfixes, mesurés en rejouant une vraie trace Claude Code ; VRAM ; KLD.
+
+## D-013 — API du serveur — ⏸️ EN SUSPENS
+- **Contexte** : Claude Code envoie ses requêtes au format Anthropic Messages (`/v1/messages`, redirigeable via `ANTHROPIC_BASE_URL`). Le serveur doit aussi traduire les appels d'outils entre le format de Qwen4 et celui de Claude Code.
+- **Choix provisoire** : API Anthropic d'abord, OpenAI en option. Tests d'appels d'outils dans les critères de sortie de la phase 4.
+- **À réexaminer en phase 4** : l'état de l'art à ce moment-là (proxy existant, support natif dans llama.cpp, format exact des appels d'outils de Qwen4). C'est de la plomberie, sans impact sur les phases 0 à 3.
+
+## D-014 — Corpus de calibration et d'évaluation
+- **Choix** : du code uniquement. Python 35 %, Rust 35 %, C++ 12,5 %, C# 12,5 %, C 5 %. Sources : les projets de l'utilisateur, de l'open source sous licence permissive, des sessions Claude Code générées sur des tickets types. Partage en calibration (~70 %) et évaluation (~30 %), avec des sessions disjointes.
+- **Raison** : le placement des experts dépend des experts réellement activés. Séparer les deux parties évite de sur-ajuster le placement au benchmark. Le corpus n'affecte que la vitesse, jamais les capacités du modèle.
+
+## D-015 — Tokenizer réutilisé en v1
+- **Choix** : HF `tokenizers` côté Python, une bibliothèque côté C++.
+- **Raison** : le tokenizer n'est pas sur le chemin critique des performances, et reproduire exactement le BPE et la regex de Qwen est fastidieux pour une valeur pédagogique moyenne. On pourra l'écrire plus tard.
+
+## D-016 — Construction en tranches verticales
+- **Choix** : couche 0 complète, puis premier bloc QSA, puis PLE, puis 40 couches + LM head (premier token correct). Le MTP vient en phase 4. Même ordre pour la référence Python et pour le C++.
+- **Raison** : on valide tôt contre llama.cpp, les bugs restent localisés, et chaque étape donne un jalon visible.
+
+## D-017 — PLE et placement mémoire
+- **Choix** : le PLE est en mmap, avec une lecture anticipée asynchrone pendant les couches 0-1. Les experts CPU sont verrouillés en RAM (`mlock`).
+- **Raison** : le budget RAM est serré (experts CPU + ~11 Go de PLE + OS, pour 32 Go), mais on ne lit que 16 lignes de PLE par token. À valider en phase 1 en mesurant les défauts de page.
+
+## D-018 — Repo GitHub
+- **Choix** : `a3b-engine`, public dès la phase 0, licence MIT, README avec un tableau de benchs honnête. Qwen n'est cité que comme le modèle supporté, sans laisser croire à un projet officiel. Les poids ne vont jamais dans le repo.
