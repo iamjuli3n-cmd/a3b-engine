@@ -86,3 +86,13 @@ Format : contexte, options, choix, raison. Les décisions D-001 à D-018 sont is
 
 ## D-018 — Repo GitHub
 - **Choix** : `a3b-engine`, public dès la phase 0, licence MIT, README avec un tableau de benchs honnête. Qwen n'est cité que comme le modèle supporté, sans laisser croire à un projet officiel. Les poids ne vont jamais dans le repo.
+
+## D-019 — Suivi du projet sur GitHub (milestones + issues)
+- **Contexte** : découper les phases en jalons de ~2 semaines et en tickets, avec un suivi visible sur le repo public.
+- **Choix** :
+  - Un **milestone** GitHub par jalon (M0.1 … M5), avec un critère de sortie ; une **issue** par ticket, avec une liste « Fait quand ».
+  - Labels : `phase-N` et le type (`recherche`, `outillage`, `kernel`, `bench`, `cours`, `doc`). Pas de label « qui écrit ».
+  - Les critères sont **vérifiables** : une commande qui passe, un chiffre et un seuil, ou, pour la recherche, une réponse sourcée (`fichier:ligne`) ou « non vérifié » avec la raison.
+  - Le **détail se fait au fil de l'eau** : seul le milestone en cours est découpé en tickets précis. Ceux d'après ont un critère connu ou « à préciser », détaillé en fin de jalon précédent.
+  - Les critères **peuvent être modifiés**, plus ou moins exigeants, mais **explicitement** : un commentaire dans l'issue ou le milestone dit ce qui change et pourquoi. On ne baisse jamais la barre en silence pour fermer un ticket.
+- **Raison** : savoir sans ambiguïté quand un ticket est fini, sans figer trop tôt des tickets qui dépendent de mesures pas encore faites.
