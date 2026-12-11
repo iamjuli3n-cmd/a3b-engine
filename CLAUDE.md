@@ -12,7 +12,7 @@ Le moteur n'améliore pas l'intelligence du modèle : il exécute les mêmes cal
 
 ## Machine cible
 ⚠️ Ce n'est PAS le PC sur lequel ce fichier a été rédigé (portable RTX 4060 Laptop 8 Go / 16 Go de RAM, qui ne sert qu'à préparer). Aucun bench ni profil n'est valable ailleurs que sur la tour.
-- GPU : NVIDIA RTX 4060 Ti 16 Go (Ada, sm_89, ~288 Go/s, 32 Mo de L2, **PCIe 4.0 x8**). **Seul GPU** : le Ryzen 5600X n'a pas d'iGPU, la carte affiche aussi le bureau (VRAM perdue, à mesurer).
+- GPU : NVIDIA RTX 4060 Ti 16 Go (Ada, sm_89, ~288 Go/s, 32 Mo de L2, **PCIe 4.0 x8**). **Seul GPU** : le Ryzen 5600X n'a pas d'iGPU, la carte affiche aussi le bureau (VRAM perdue, à mesurer). Benchs et profils se font donc **en headless**, avec un développement en SSH depuis le portable (D-020).
 - CPU : AMD Ryzen 5 5600X (Zen 3, 6 cœurs / 12 threads). SIMD : AVX2 + FMA. **Pas d'AVX-512, pas d'AVX-VNNI.**
 - RAM : 32 Go DDR4 G.Skill 3600 MT/s, dual channel (~57 Go/s théoriques, à mesurer en effectif).
 - Stockage : un seul SSD NVMe, partagé entre Windows et Linux.
@@ -53,14 +53,16 @@ Ta date de coupure est antérieure à la sortie de Qwen4 (open weights publiés 
 ## Modèle de performance (estimations à valider par la mesure)
 - Le décodage batch 1 est limité par la bande passante mémoire : ~2 Go de poids lus par token en Q4, dont ~0,4 Go pour la LM head (vocab 248k). Plafond théorique tout-VRAM : ~120 tok/s.
 - Cœur Q4 ~21 Go contre ~14 Go de VRAM utilisable (moins le bureau, à mesurer) → une partie des experts en RAM. PCIe x8 (~13 Go/s réels) : transférer des experts à la volée coûte cher.
-- Budget RAM serré : experts CPU (~7-8 Go) + PLE (~11 Go en IQ4_NL, estimation) + OS, sur 32 Go. Le PLE est en mmap avec **lecture anticipée asynchrone** (les n-grammes sont connus dès le token choisi ; le PLE n'est requis qu'à la couche 2). Les experts CPU sont verrouillés en RAM (`mlock`).
+- Budget RAM serré : experts CPU (~7-8 Go) + PLE (~11 Go en IQ4_NL, estimation) + OS, sur 32 Go. Le PLE est en mmap avec **lecture anticipée asynchrone** (les n-grammes sont connus dès le token choisi ; le PLE n'est requis qu'à la couche 2). Les experts CPU sont verrouillés en RAM (`mlock`). Amendement envisagé (D-017, à confirmer en phase 1) : des lectures explicites depuis le NVMe au lieu du mmap. Le PLE est en lecture seule, donc aucune écriture sur le SSD ; pas de swap pendant les benchs.
 - Cache KV : seules 10 couches en ont un (2 têtes KV × 256) → ≈ 20 Ko/token en fp16 (calcul maison), ~1,3 Go à 64K. Chaque Go de KV est un Go d'experts en moins en VRAM.
 - Leviers sans perte, par gain attendu :
   1. Placement des experts expert par expert (et non couche par couche), guidé par les stats de routage mesurées sur le corpus de calibration. Vérifier d'abord ce que fait déjà `--moe-cache-mib` de llama.cpp.
   2. Fusion des kernels et capture de toute l'étape de décodage dans un CUDA graph ; à terme, kernels persistants / « megakernel » (possible car graphe statique, batch 1, un seul modèle).
   3. Recouvrement CPU/GPU dans chaque couche MoE, avec des kernels CPU AVX2 optimisés pour le 5600X.
-  4. MTP en profondeur 2 avec vérification exacte.
+  4. Décodage spéculatif exact : MTP en profondeur 2, plus un spéculatif par n-gram / prompt lookup (le code réécrit recopie souvent le contexte). Le gain est plus faible avec de l'offload : vérifier k tokens touche plus d'experts.
   5. Cache des préfixes entre les tours (crucial pour Claude Code : gros préfixe système répété).
+  6. *(Conditionnel, selon M1.2)* Cache dynamique d'experts en VRAM, alimenté par le PCIe inoccupé : localité entre tokens et préchargement par prédiction du routage L → L+1. Sans effet sur les sorties, puisque le vrai routage décide toujours.
+- Pas de transfert d'experts par PCIe à chaque token : le CPU lit la RAM ~3× plus vite que le PCIe x8. Les experts en RAM sont **calculés par le CPU**. Pas de quantification par expert en v1 (D-021).
 
 ## Métriques et critère de réussite
 - **Métrique phare** : tok/s en décodage, batch 1, à **32K** de contexte.

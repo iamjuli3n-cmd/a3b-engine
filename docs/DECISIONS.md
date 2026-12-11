@@ -83,6 +83,11 @@ Format : contexte, options, choix, raison. Les décisions D-001 à D-018 sont is
 ## D-017 — PLE et placement mémoire
 - **Choix** : le PLE est en mmap, avec une lecture anticipée asynchrone pendant les couches 0-1. Les experts CPU sont verrouillés en RAM (`mlock`).
 - **Raison** : le budget RAM est serré (experts CPU + ~11 Go de PLE + OS, pour 32 Go), mais on ne lit que 16 lignes de PLE par token. À valider en phase 1 en mesurant les défauts de page.
+- **Amendement (2026-12-11), à confirmer en phase 1** : remplacer le mmap du PLE par des **lectures explicites asynchrones** (`pread`/`io_uring` sous Linux, lectures « overlapped » sous Windows) vers un petit buffer « pinned », lancées dès que le token est choisi.
+  - Volume estimé : ~18 Ko par token (16 lignes), négligeable pour un NVMe.
+  - Le page cache ne gonfle plus jusqu'à ~11 Go, ce qui laisse de la marge aux experts CPU et à l'OS, et la latence est prévisible (pas de défauts de page).
+  - **Aucune écriture sur le SSD** : le PLE est en lecture seule. Le seul risque d'écriture continue est le swap : experts en `mlock`, swap désactivé ou `vm.swappiness` bas pendant les benchs, écritures surveillées avec `smartctl -A`.
+  - Mesures de décision (M1.1) : latence d'une lecture aléatoire 4K sur le NVMe, défauts de page en mmap.
 
 ## D-018 — Repo GitHub
 - **Choix** : `a3b-engine`, public dès la phase 0, licence MIT, README avec un tableau de benchs honnête. Qwen n'est cité que comme le modèle supporté, sans laisser croire à un projet officiel. Les poids ne vont jamais dans le repo.
@@ -96,3 +101,19 @@ Format : contexte, options, choix, raison. Les décisions D-001 à D-018 sont is
   - Le **détail se fait au fil de l'eau** : seul le milestone en cours est découpé en tickets précis. Ceux d'après ont un critère connu ou « à préciser », détaillé en fin de jalon précédent.
   - Les critères **peuvent être modifiés**, plus ou moins exigeants, mais **explicitement** : un commentaire dans l'issue ou le milestone dit ce qui change et pourquoi. On ne baisse jamais la barre en silence pour fermer un ticket.
 - **Raison** : savoir sans ambiguïté quand un ticket est fini, sans figer trop tôt des tickets qui dépendent de mesures pas encore faites.
+
+## D-020 — Tour headless pour le développement et les benchs
+- **Contexte** : le 5600X n'a pas d'iGPU, donc la 4060 Ti affiche aussi le bureau, ce qui lui coûte de la VRAM. Or chaque Go de VRAM représente ~500 experts de plus hors de la RAM (estimation : ~1,9 Mo par expert en Q4_K_M).
+- **Choix** : Ubuntu démarre sans session graphique (`multi-user.target`) pour les benchs et les profils, et on développe depuis le portable en SSH. La baseline llama.cpp est mesurée dans les mêmes conditions.
+- **Raison** : un gain de VRAM gratuit et sans effet sur la qualité. À chiffrer en M0.2 (VRAM libre avec et sans session graphique).
+
+## D-021 — Pas de quantification par expert en v1
+- **Contexte** : idée examinée le 2026-12-11 : garder les experts « chauds » en Q4 et descendre les « froids » en 2-3 bits pour tout faire tenir en VRAM et supprimer l'offload.
+- **Options** : (a) quantification mixte par expert, sans offload ; (b) Q4_K_M partout, offload recouvert par le moteur maison.
+- **Choix** : (b) en v1. (a) est réévaluée après M1.2.
+- **Raison** :
+  - Le calcul (estimation) : experts ≈ 19,5 Go, cible ≈ 11,5 Go. Il ne resterait que 13 à 30 % des experts en Q4, tout le reste en 2-2,6 bits. C'est une perte nette, contraire à la Règle 2.
+  - La littérature (MoPEQ, Colla-Q) indique que la fréquence d'activation est un mauvais critère seul : les experts rares sont souvent les plus fragiles.
+  - Le gain du moteur maison (surcoût fixe réduit, CPU caché derrière le GPU) est estimé comparable au gain d'une suppression de l'offload, sans perte. Les deux leviers se cumulent.
+  - (a) demanderait les poids BF16 (~70 Go), un quantificateur maison, de nouveaux kernels et la réouverture de D-007 et D-008.
+- **Réévaluation** : avec la courbe de couverture des experts mesurée en M1.2, et le surcoût fixe de llama.cpp mesuré en M1.1.
