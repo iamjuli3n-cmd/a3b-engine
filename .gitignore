@@ -39,3 +39,6 @@ Thumbs.db
 
 # Réglages locaux de Claude Code
 .claude/settings.local.json
+
+# Traces Claude Code (prompts et code personnels) : jamais dans le repo
+traces/

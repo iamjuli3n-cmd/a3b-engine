@@ -15,3 +15,5 @@ Le paquet `gguf` vient du sous-module `third_party/llama.cpp/gguf-py` (même SHA
 |---|---|---|
 | `logits_compare.py ref.npy test.npy` | Règle n°2 : top-1 ≥ 99,5 % et KLD moyenne < 1e-4 entre deux matrices de logits [n_pos, n_vocab] | #9 |
 | `gguf_header.py <url-ou-chemin>… [--md] [--json f]` | Lit métadonnées et table des tenseurs d'un GGUF par requêtes HTTP Range (quelques Mo au lieu de 33 Go) et vérifie la cohérence des tailles | #6 |
+| `trace_proxy.py [--port 8787]` | Proxy local entre Claude Code et l'API : transmet tout à l'identique et enregistre chaque échange dans `traces/*.jsonl` (corps brut, réponse SSE horodatée). Les en-têtes d'authentification ne sont **jamais** écrits. `traces/` est ignoré par git. | #8 |
+| `trace_replay.py trace.jsonl [--list] [--index N] [--target URL]` | Rejoue des requêtes d'une trace, corps identique à l'octet près, et mesure le temps jusqu'au premier octet (TTFT). | #8 |
