@@ -30,7 +30,7 @@ Ta date de coupure est antérieure à la sortie de Qwen4 (open weights publiés 
 - Avant d'affirmer quoi que ce soit sur le modèle, un flag, une PR, un format GGUF ou un benchmark : **vérifie** (web search/fetch, ou lecture du code source cloné).
 - Sources de vérité, par ordre de priorité :
   1. Le `config.json` et le code de modélisation officiels (Hugging Face `Qwen/Qwen4-35B-A3B`, fichier `modeling_qwen4*.py` dans transformers).
-  2. L'implémentation llama.cpp (arch `qwen4_moe`) : clone-la et lis le code.
+  2. L'implémentation llama.cpp (arch `qwen4exp`, sous-module `third_party/llama.cpp`) : clone-la et lis le code.
   3. Le blog HF « Welcome Qwen 4 », la doc Unsloth, les model cards GGUF.
   4. Les articles de blog et les forums (à recouper, jamais suffisants seuls).
 - Si tu ne peux pas vérifier : dis-le explicitement (« non vérifié »), ne devine pas.

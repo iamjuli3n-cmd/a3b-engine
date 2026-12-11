@@ -1,12 +1,12 @@
 # Qwen4-35B-A3B — fiche de référence vérifiée
 
-Dernière vérification : 2026-12-09 (faite depuis claude.ai). Toute info susceptible d'avoir changé (flags, PR, perfs, fichiers) doit être revérifiée avant usage. Mettre à jour la date et la source à chaque modification.
+Dernière vérification : 2026-12-09 (faite depuis claude.ai) ; nom d'arch et carte du code vérifiés le 2026-12-11 dans le sous-module. Toute info susceptible d'avoir changé (flags, PR, perfs, fichiers) doit être revérifiée avant usage. Mettre à jour la date et la source à chaque modification.
 
 ## Sortie
 - Open weights publiés le 3-4 déc. 2026 (Qwen/Qwen4-35B-A3B + Qwen/Qwen4-35B-A3B-FP8), Apache-2.0.
 - Seul modèle Qwen4 open-weight au 2026-12-09. Qwen4-Max = API uniquement (16 nov.). Pas encore de 27B / Flash / Plus open.
 - Prévisualisation de l'archi : Qwen3.8-Flash-Next (août 2026).
-- Support llama.cpp : arch `qwen4_moe`, PR #33626, release b12969 (3 déc.).
+- Support llama.cpp : arch **`qwen4exp`** (et non `qwen4_moe`, nom qui n'a jamais existé dans le dépôt). Elle a été introduite le 2026-08-27 pour Qwen3.8-Flash-Next (#27742), puis étendue à Qwen4 par la PR #33626 (« model: qwen4 », commit `74e7f4465`, 2026-12-03). Vérifié dans le sous-module le 2026-12-11.
 
 ## Architecture (config.json officiel, text_config)
 - 40 couches = 10 blocs de [3 × Gated DeltaNet (linear attention) + 1 × Qwen Sparse Attention (QSA)], chaque couche suivie d'un MoE.
@@ -45,13 +45,32 @@ Note projet (2026-12-09) : le projet utilise uniquement le Q4_K_M de ggml-org (+
 - Fork patché (gbuzhf) : 2 137 → 1 902 kernels GPU par token grâce à la fusion de la chaîne hyper-connections ; décodage 32,4 → 35,0 t/s grâce à de meilleurs transferts CPU↔GPU.
 - llama.cpp récent : KV q8_0 dans le sparse-FA ≈ ×2 à 128K ; PR #33868 fusionne la glue GDN. Issue #27327 (historique) : le GDN fusionné était désactivé avec un offload partiel.
 
+## Carte du code llama.cpp (sous-module)
+Sous-module `third_party/llama.cpp`, figé sur le tag **b13186** (`d3178706c44cca43ac5f4c37b60715f9aa254938`, 2026-12-10). Les numéros de ligne valent pour ce SHA.
+
+| Bloc | Emplacement |
+|------|-------------|
+| Hyperparamètres (HC, QSA, PLE…) | `src/models/qwen4exp.cpp:27` (`load_arch_hparams`) |
+| Chargement des tenseurs | `src/models/qwen4exp.cpp:176` (`load_arch_tensors`) ; enum des tenseurs dans `src/llama-arch.h:788-814` |
+| Graphe de décodage (boucle des 40 couches) | `src/models/qwen4exp.cpp:461` |
+| Hyper-connections : mélange | `src/models/qwen4exp.cpp:362` (`build_hc_mix`) |
+| Hyper-connections : recombinaison | `src/models/qwen4exp.cpp:431` (`build_hc_combine`) |
+| Gated DeltaNet | `src/models/qwen4exp.cpp:1212` (`build_layer_attn_linear`), QKVZ `:686`, norme à porte sigmoïde `:719` ; base commune dans `src/models/delta-net-base.cpp:8` (`build_delta_net`) |
+| QSA (attention) | `src/models/qwen4exp.cpp:1134` (`build_layer_attn`), `:1055` (`build_attn_qsa`) |
+| Indexer QSA (sélection top-k des blocs) | `src/models/qwen4exp.cpp:895` (`build_qsa_sel`), entrées k-pool `:731` et `:803`, `qsa_top_k_rows` `:858` ; cache dans `src/llama-memory-hybrid-idx.cpp` |
+| MoE | `src/models/qwen4exp.cpp:1344` (`build_layer_ffn`, appelle `build_moe_ffn` `:1357`) |
+| PLE / n-gram | hparams `src/models/qwen4exp.cpp:86-150`, hash des n-grammes `:1428` (`llm_graph_input_qwen4exp_ple::set_input`), entrée `:1536`, application `:1559` (`build_ple`, appelée `:515-516` pour chaque couche listée dans la clé GGUF `LLM_KV_PLE_LAYERS` : la couche n'est pas codée en dur, couche 2 attendue, à confirmer dans l'en-tête du GGUF, cf. #6) |
+| MTP | tenseurs `src/models/qwen4exp.cpp:323`, graphe `:591` (`graph_mtp`) |
+| LM head (le mélangeur HC final sert d'output norm) | `src/models/qwen4exp.cpp:577-586` |
+| Kernel CUDA fusionné des HC (partagé avec DeepSeek-V4) | `ggml/src/ggml-cuda/dsv4-hc.cu` |
+
 ## Questions ouvertes (à résoudre en lisant le code)
 - Écart 3B / 3,8B actifs : qu'est-ce qui est compté ?
 - Formules exactes des hyper-connections (ordre portes / norme / mélange).
 - Indexer QSA : score exact, top-k par tête ou partagé, traitement du bloc incomplet, comportement en prefill.
 - PLE : hashing des n-grammes, rôle des « 128 split parts », dim réelle d'une ligne, précision recommandée.
 - MTP : quelles entrées (hidden state final ? quel flux ?), cache KV propre, partage de l'indexer (`index_share_for_mtp_iteration` côté vLLM).
-- Noms exacts des tenseurs dans le GGUF `qwen4_moe`.
+- Noms exacts des tenseurs dans le GGUF `qwen4exp` (enum dans `src/llama-arch.h`, chargement dans `src/models/qwen4exp.cpp:176`).
 
 ## Sources
 - https://huggingface.co/blog/qwen4
