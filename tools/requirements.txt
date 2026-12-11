@@ -1,0 +1,8 @@
+# Outillage Python (tools/). Installation :
+#   uv venv .venv && uv pip install -r tools/requirements.txt
+numpy>=2.0
+pytest>=8.0
+requests>=2.31
+truststore>=0.9  # vérifie le TLS avec le magasin de certificats de l OS (antivirus, proxy)
+# paquet gguf pris dans le sous-module llama.cpp (même SHA que la baseline)
+-e ./third_party/llama.cpp/gguf-py
