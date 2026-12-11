@@ -46,14 +46,14 @@ Ta date de coupure est antérieure à la sortie de Qwen4 (open weights publiés 
 
 ## Ce qu'on sait du modèle (détails dans docs/qwen4-35b-a3b-reference.md)
 - 40 couches = 10 × [3 Gated DeltaNet + 1 Qwen Sparse Attention], chaque couche suivie d'un MoE (256 experts, 8 routés + 1 partagé, intermediate 512). hidden 2048, vocab 248 320, 4 flux résiduels (hyper-connections).
-- Table PLE n-gram (~20,5B params) à la couche 2 : lue par lookup (16 lignes par token).
+- Table PLE n-gram (~20,5B params) à la couche d'indice 1 (la 2e) : lue par lookup (16 lignes de 128 dimensions par token).
 - Tête MTP (~2B) pour le décodage spéculatif. Contexte natif 1M.
 - Les points flous sont listés dans « Questions ouvertes » du fichier de référence : résous-les en lisant le code, pas en supposant.
 
 ## Modèle de performance (estimations à valider par la mesure)
-- Le décodage batch 1 est limité par la bande passante mémoire : ~2 Go de poids lus par token en Q4, dont ~0,4 Go pour la LM head (vocab 248k). Plafond théorique tout-VRAM : ~120 tok/s.
-- Cœur Q4 ~21 Go contre ~14 Go de VRAM utilisable (moins le bureau, à mesurer) → une partie des experts en RAM. PCIe x8 (~13 Go/s réels) : transférer des experts à la volée coûte cher.
-- Budget RAM serré : experts CPU (~7-8 Go) + PLE (~11 Go en IQ4_NL, estimation) + OS, sur 32 Go. Le PLE est en mmap avec **lecture anticipée asynchrone** (les n-grammes sont connus dès le token choisi ; le PLE n'est requis qu'à la couche 2). Les experts CPU sont verrouillés en RAM (`mlock`). Amendement envisagé (D-017, à confirmer en phase 1) : des lectures explicites depuis le NVMe au lieu du mmap. Le PLE est en lecture seule, donc aucune écriture sur le SSD ; pas de swap pendant les benchs.
+- Le décodage batch 1 est limité par la bande passante mémoire. **Mesuré dans l'en-tête du GGUF** (2026-12-11) : ≈ 3,27 Go lus par token, dont 0,57 Go d'experts routés (Q4_K), 0,54 Go de LM head (Q8_0) et ~2,2 Go d'autres poids denses (surtout Q8_0). Plafond théorique tout-VRAM : **~88 tok/s**. Les poids denses dominent : ils restent en VRAM.
+- Cœur Q4 ~21,4 Go (dont experts routés 18,1 Go, ~1,77 Mo par expert) contre ~14 Go de VRAM utilisable (moins le bureau, à mesurer) → une partie des experts en RAM. L'embedding `token_embd` (0,54 Go, une ligne lue par token) peut rester hors VRAM. PCIe x8 (~13 Go/s réels) : transférer des experts à la volée coûte cher.
+- Budget RAM serré : experts CPU (~7-8 Go) + PLE (11,5 Go en IQ4_NL, mesuré ; ~1,2 Ko lus par token) + OS, sur 32 Go. Le PLE est en mmap avec **lecture anticipée asynchrone** (les n-grammes sont connus dès le token choisi ; le PLE n'est requis qu'à la couche 2). Les experts CPU sont verrouillés en RAM (`mlock`). Amendement envisagé (D-017, à confirmer en phase 1) : des lectures explicites depuis le NVMe au lieu du mmap. Le PLE est en lecture seule, donc aucune écriture sur le SSD ; pas de swap pendant les benchs.
 - Cache KV : seules 10 couches en ont un (2 têtes KV × 256) → ≈ 20 Ko/token en fp16 (calcul maison), ~1,3 Go à 64K. Chaque Go de KV est un Go d'experts en moins en VRAM.
 - Leviers sans perte, par gain attendu :
   1. Placement des experts expert par expert (et non couche par couche), guidé par les stats de routage mesurées sur le corpus de calibration. Vérifier d'abord ce que fait déjà `--moe-cache-mib` de llama.cpp.
