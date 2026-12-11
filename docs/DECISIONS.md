@@ -132,3 +132,17 @@ Format : contexte, options, choix, raison. Les décisions D-001 à D-018 sont is
   - Sinon, l'ordre actuel est conservé.
   - Le critère de réussite (D-011) est réexaminé au même moment : « +10 % face à llama.cpp » ou « face au meilleur moteur existant ».
 - **Raison** : décider sur des mesures et non sur des chiffres annoncés. Ce n'est pas un critère d'abandon (D-011) : c'est un choix de priorités.
+
+## D-023 — v1 en Q4_K_M, puis un module EXL3 en v2
+- **Contexte** (2026-12-11) : `Mia-AiLab/Qwen4-35B-A3B-EXL3-v2-16GB` (EXL3, 2,5 bpw) tient entièrement en VRAM sur 16 Go et lit ≈ 2,37 Go par token, contre 3,27 Go pour le Q4_K_M (mesuré dans les fichiers). Débit estimé avec notre moteur : ~85-100 tok/s sans spéculatif, contre ~60-75 en Q4_K_M avec offload (estimations à confirmer en M0.3). Qualité annoncée face au BF16 : top-1 93,85 %, contre ~96-97 % estimés pour le Q4_K_M. L'utilisateur accepte cette perte pour le gain de débit.
+- **Options** : (a) rester en Q4_K_M ; (b) passer à l'EXL3 dès la v1 ; (c) v1 en Q4_K_M, puis l'EXL3 comme module en v2.
+- **Choix** : (c).
+- **Raison** :
+  - Presque tout le moteur est indépendant du format des poids : hyper-connections, DeltaNet, QSA, routage MoE, CUDA graph, spéculatif. Seuls changent le chargeur et les kernels de lecture des poids.
+  - Q4_K et Q8_0 sont plus simples pour les premiers kernels, et llama.cpp donne une référence exacte.
+  - L'EXL3 (quantification en treillis) est plus complexe : on l'attaque avec un moteur déjà juste.
+- **Conséquences** :
+  - **Dès la phase 2**, la lecture des poids est isolée derrière une interface « format de poids ».
+  - Milestone **M6 — v2 : module EXL3** : référence qualité = ExLlamaV3 sur le même fichier ; baseline = ExLlamaV3. Règle 2, D-007, D-008 et D-021 sont à adapter pour ce mode au début de M6.
+  - À vérifier au début de M6 : le support d'Ada (sm_89) et de Qwen4 par ExLlamaV3, et le détail du format EXL3 (code ExLlamaV3, MIT).
+  - Le point de comparaison de M0.3 (D-022) donne déjà la vitesse réelle de l'EXL3 sur la tour.

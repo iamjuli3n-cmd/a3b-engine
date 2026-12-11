@@ -100,7 +100,8 @@ Ta date de coupure est antérieure à la sortie de Qwen4 (open weights publiés 
 - C++20 + CUDA (sm_89), CMake. Python pour les outils et la référence.
 - Poids : GGUF chargé en mmap. Placement des tenseurs (VRAM / RAM verrouillée / mmap) décidé par un fichier de placement généré à partir des stats de routage.
 - Tokenizer : **réutilisé** en v1 (HF `tokenizers` côté Python, une bibliothèque côté C++).
-- Périmètre v1 : texte seul, batch 1, contexte ≤ 128K (optimisé 64K), thinking supporté. Hors v1 : vision, batching multi-requêtes, multi-GPU.
+- Périmètre v1 : texte seul, batch 1, contexte ≤ 128K (optimisé 64K), thinking supporté. Hors v1 : vision, batching multi-requêtes, multi-GPU, format EXL3 (v2, D-023).
+- **Contrainte de conception (D-023)** : dès la phase 2, la lecture des poids passe par une interface « format de poids » (chargeur + kernels de produit matrice-vecteur par type). Le reste du moteur (HC, DeltaNet, QSA, routage MoE, graphe, spéculatif) n'en dépend pas, pour que l'EXL3 s'ajoute comme un module.
 - Arborescence :
   ```
   engine/      # cœur C++/CUDA (loader, graphe de décodage)
@@ -125,6 +126,7 @@ Ta date de coupure est antérieure à la sortie de Qwen4 (open weights publiés 
 3. **Performance.** Leviers 1 à 3, chacun benché séparément. → Sortie : battre la baseline, sans régression de qualité.
 4. **MTP + service.** Décodage spéculatif exact, cache de préfixes, serveur en streaming pour Claude Code, tests d'appels d'outils. → Sortie : cibles atteintes ou écart expliqué.
 5. **Portage Windows natif** (MSVC + CUDA), après la v1.
+6. **v2 : module de poids EXL3** (D-023). Le moteur lit en plus le format EXL3 (cible : `Mia-AiLab/Qwen4-35B-A3B-EXL3-v2-16GB`, 2,5 bpw, tout en VRAM, sans offload) pour viser un débit nettement plus élevé, avec une perte de qualité acceptée (~2-3 points de top-1 face au BF16). → Sortie : sorties identiques à ExLlamaV3 sur le même fichier (critère à préciser), débit comparé au Q4_K_M et à ExLlamaV3.
 
 ## Points en suspens
 - **API du serveur** : Anthropic Messages (`/v1/messages`) acceptée provisoirement, car Claude Code parle ce format (via `ANTHROPIC_BASE_URL`). À réexaminer en phase 4 : vérifier l'état de l'art à ce moment-là (proxy, support natif côté Claude Code, format des appels d'outils de Qwen4). Voir `docs/DECISIONS.md`, D-013.
