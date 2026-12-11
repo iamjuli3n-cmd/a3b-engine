@@ -117,3 +117,17 @@ Format : contexte, options, choix, raison. Les décisions D-001 à D-018 sont is
   - Le gain du moteur maison (surcoût fixe réduit, CPU caché derrière le GPU) est estimé comparable au gain d'une suppression de l'offload, sans perte. Les deux leviers se cumulent.
   - (a) demanderait les poids BF16 (~70 Go), un quantificateur maison, de nouveaux kernels et la réouverture de D-007 et D-008.
 - **Réévaluation** : avec la courbe de couverture des experts mesurée en M1.2, et le surcoût fixe de llama.cpp mesuré en M1.1.
+
+## D-022 — Point de décision sur les priorités après M0.3 / M1.1
+- **Contexte** (2026-12-11) :
+  - L'en-tête du GGUF donne ≈ 3,27 Go lus par token, soit un plafond tout-VRAM de ~88 tok/s à 288 Go/s.
+  - Une partie de nos leviers existe déjà ailleurs. Dans llama.cpp b13186 : `--moe-cache-mib`, un cache GPU dynamique d'experts ; le spéculatif MTP, DFlash et n-gram. Dans Atomic Engine (MIT) : un profil d'experts, un cache d'experts, des experts calculés par le CPU, un PLE lu en parallèle (cf. `docs/concurrents.md`).
+  - 83 % des octets lus par token sont des poids denses, qu'un spéculatif à k tokens ne lit qu'une fois : sur ce modèle, le spéculatif exact est la seule voie sans perte au-delà du plafond.
+- **Choix** : à la fin de M1.1, on calcule la **marge** = 1 − (meilleur moteur existant mesuré sur la tour, à qualité égale) / (plafond de bande passante mesuré), à partir de trois mesures :
+  - le plafond de bande passante réel de la tour ;
+  - le meilleur moteur existant sur la tour, à qualité égale, sans spéculatif (llama.cpp réglé, Atomic Engine s'il charge le Q4_K_M) ;
+  - la part du surcoût fixe par token (lancements de kernels, temps morts) mesurée par nsys.
+  - Si la marge est **< ~15 %**, les priorités de la phase 3 se recentrent sur le **surcoût fixe** (CUDA graph, megakernel) et le **spéculatif exact** (avancé avant les leviers 1, 3 et 6).
+  - Sinon, l'ordre actuel est conservé.
+  - Le critère de réussite (D-011) est réexaminé au même moment : « +10 % face à llama.cpp » ou « face au meilleur moteur existant ».
+- **Raison** : décider sur des mesures et non sur des chiffres annoncés. Ce n'est pas un critère d'abandon (D-011) : c'est un choix de priorités.
