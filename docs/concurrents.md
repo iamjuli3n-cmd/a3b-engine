@@ -38,6 +38,13 @@ Recherche du 2026-12-11 : README et rapports de bench des dépôts (lus directem
 - DFlash = « Block Diffusion for Flash Speculative Decoding » (arXiv 2602.06036) : un drafter par diffusion de blocs qui propose plusieurs tokens en parallèle, annoncé « lossless » (vérification par le modèle cible).
 - **llama.cpp b13186 les intègre déjà** : `--spec-type draft-dflash`, `draft-dflash2`, `draft-dspark` (`common/speculative.cpp:72-86`), et `qwen4exp.cpp:345` prépare l'entrée des drafters DFlash. Un drafter DFlash 2 pour Qwen4 existe-t-il ? Basalt l'annonce pour Qwen4 (z-lab en publie un pour Qwen3.8-27B) : non vérifié.
 
+### ExLlamaV3 + EXL3 2,5 bpw (Mia-AiLab) : l'option « avec perte, tout en VRAM »
+- `Mia-AiLab/Qwen4-35B-A3B-EXL3-v2-16GB` (signet du 2026-12-10, fiche lue le 2026-12-11) : re-quantification EXL3 à **2,5 bpw** pour ExLlamaV3 ≥ 1.7.1 (MIT, turboderp). **12,03 Gio de poids de texte en VRAM**, aucun expert déchargé ; table Engram quantifiée à 9,84 Gio en RAM (mmap) ; tête MTP incluse (0,42 Gio).
+- Qualité annoncée contre les **BF16 officiels** (128 266 tokens, 215 conversations) : KLD 0,0417, top-1 93,85 %. Variante 4,0 bpw (24 Go) : KLD 0,0148, top-1 96,40 %. Variante 2,0 bpw (12 Go) : KLD 0,0716, top-1 91,75 %.
+- Vitesse annoncée sur **RTX PRO 6000** (Blackwell, pas notre carte) : 233,6 tok/s sans spéculatif, 430,4 avec MTP (77 % d'acceptation).
+- Support d'Ada (sm_89) par ExLlamaV3 : non vérifié.
+- **Rôle pour nous** : point de comparaison **avec perte** en M0.3 et dans D-022, pour chiffrer ce que coûte la Règle 2 en tok/s sur la tour. Ce n'est pas une baseline à qualité égale.
+
 ## Recommandations
 1. **Baselines secondaires en M0.3** : Atomic Engine (priorité) et Strata, **si** ils chargent le Q4_K_M ggml-org. Sinon, les rapporter « à titre indicatif » avec leur quantification, sans les comparer à qualité égale.
 2. **Notre baseline officielle reste llama.cpp réglé**, avec balayage de `--moe-cache-mib` et `--moe-cache-cpu-share` (cf. `docs/baseline-llamacpp.md`). Le bench d'Atomic Engine montre qu'un llama.cpp non réglé est très loin du potentiel (28 contre 74 tok/s sur 4060 Ti 8 Go) : battre llama.cpp par défaut ne prouverait rien.
@@ -51,3 +58,4 @@ Recherche du 2026-12-11 : README et rapports de bench des dépôts (lus directem
 - Basalt : https://github.com/jesdga95/basalt ; résumé v0.7.0 : https://ai-tldr.dev/releases/basalt-v0-7-0/
 - KTransformers : https://github.com/kvcache-ai/ktransformers
 - DFlash : https://arxiv.org/html/2602.06036v1
+- EXL3 2,5 bpw : https://huggingface.co/Mia-AiLab/Qwen4-35B-A3B-EXL3-v2-16GB ; ExLlamaV3 : https://github.com/turboderp-org/exllamav3

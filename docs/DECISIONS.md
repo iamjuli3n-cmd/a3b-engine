@@ -126,7 +126,8 @@ Format : contexte, options, choix, raison. Les décisions D-001 à D-018 sont is
 - **Choix** : à la fin de M1.1, on calcule la **marge** = 1 − (meilleur moteur existant mesuré sur la tour, à qualité égale) / (plafond de bande passante mesuré), à partir de trois mesures :
   - le plafond de bande passante réel de la tour ;
   - le meilleur moteur existant sur la tour, à qualité égale, sans spéculatif (llama.cpp réglé, Atomic Engine s'il charge le Q4_K_M) ;
-  - la part du surcoût fixe par token (lancements de kernels, temps morts) mesurée par nsys.
+  - la part du surcoût fixe par token (lancements de kernels, temps morts) mesurée par nsys ;
+  - **un point de comparaison avec perte, tout en VRAM** (ajouté le 2026-12-11) : `Mia-AiLab/Qwen4-35B-A3B-EXL3-v2-16GB` (EXL3, 2,5 bpw, 12,03 Gio de poids en VRAM, Engram en RAM) sous ExLlamaV3, sur la tour. Qualité annoncée contre BF16 : KLD 0,0417, top-1 93,85 % (non vérifié). Il ne compte pas dans la marge, car la qualité n'est pas égale. Il sert à savoir **combien de tok/s on abandonne en restant sans perte**, et à décider s'il faut, en v2, rouvrir la Règle 2 (D-007, D-008, D-021) au profit d'une quantification plus forte tout en VRAM.
   - Si la marge est **< ~15 %**, les priorités de la phase 3 se recentrent sur le **surcoût fixe** (CUDA graph, megakernel) et le **spéculatif exact** (avancé avant les leviers 1, 3 et 6).
   - Sinon, l'ordre actuel est conservé.
   - Le critère de réussite (D-011) est réexaminé au même moment : « +10 % face à llama.cpp » ou « face au meilleur moteur existant ».
