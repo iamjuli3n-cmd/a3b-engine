@@ -1,7 +1,7 @@
 # a3b-engine
 
 Moteur d'inférence local écrit from scratch (C++20 + CUDA), dédié à **un seul modèle** : Qwen4-35B-A3B.
-Objectif : maximiser les tokens/seconde en décodage (batch 1, mono-utilisateur) sur une RTX 4060 Ti 16 Go
+Objectif : maximiser les tokens/seconde en décodage (batch 1, mono-utilisateur) sur une RTX 5060 Ti 16 Go
 + Ryzen 5 5600X, **sans changer les sorties du modèle** par rapport à llama.cpp sur les mêmes poids.
 
 > Projet personnel et indépendant. Qwen4-35B-A3B est le modèle supporté ; ce projet n'est ni affilié

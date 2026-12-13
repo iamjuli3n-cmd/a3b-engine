@@ -65,7 +65,7 @@ Source : `tools/gguf_header.py` sur `huggingface.co/ggml-org/Qwen4-35B-A3B-GGUF`
 | **Total lu par token (hors MTP)** | | | **≈ 3,27 Go** |
 
 Conséquences (calcul maison) :
-- Plafond de décodage tout-VRAM à 288 Go/s : **≈ 88 tok/s** (et non ~120 : l'estimation de ~2 Go/token était fausse).
+- Plafond de décodage tout-VRAM à 448 Go/s (RTX 5060 Ti, bande passante constructeur, non mesurée) : **≈ 137 tok/s**. Le premier calcul (≈ 88 tok/s) supposait par erreur une 4060 Ti à 288 Go/s (D-024).
 - Les experts routés ne pèsent que **~17 % des octets lus par token**. Les poids denses (~2,7 Go avec la LM head) dominent et doivent être en VRAM.
 - `token_embd` (0,54 Go) n'est lu qu'à raison d'une ligne par token : il peut rester hors VRAM sans coût de bande passante.
 - Taille d'un expert routé : 3 × 151 Mo / 256 ≈ **1,77 Mo**.

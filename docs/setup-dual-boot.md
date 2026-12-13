@@ -1,6 +1,6 @@
 # Installer Ubuntu 24.04 en dual-boot (un seul SSD)
 
-Cible : la tour (RTX 4060 Ti, Ryzen 5600X, un seul NVMe avec Windows 11).
+Cible : la tour (RTX 5060 Ti 16 Go, Ryzen 5600X, un seul NVMe avec Windows 11).
 Résultat : au démarrage, un menu propose Ubuntu ou Windows. Windows reste intact.
 
 ```
@@ -53,7 +53,7 @@ Si Windows propose moins que 250 Go (fichiers non déplaçables), désactive tem
 3. Dans le menu de démarrage, choisis la clé USB, de préférence l'entrée marquée **UEFI**.
 
 ## Étape 3 — Installer Ubuntu
-1. Menu GRUB de la clé : **Try or Install Ubuntu**. Si l'écran reste noir (ta 4060 Ti est le seul GPU), redémarre et choisis **Ubuntu (safe graphics)**.
+1. Menu GRUB de la clé : **Try or Install Ubuntu**. Si l'écran reste noir (ta 5060 Ti est le seul GPU), redémarre et choisis **Ubuntu (safe graphics)**.
 2. Langue, clavier (AZERTY français), réseau.
 3. Type d'installation : coche **« Installer les logiciels tiers pour le matériel graphique et Wi-Fi »**. Si Secure Boot est actif, l'installateur te demande un **mot de passe** : choisis-en un simple et **retiens-le**, il resservira à l'étape 4.
 4. Partitionnement : choisis **« Installer Ubuntu à côté de Windows Boot Manager »**. Ubuntu utilisera l'espace non alloué.
@@ -69,15 +69,17 @@ Si Windows propose moins que 250 Go (fichiers non déplaçables), désactive tem
 Ouvre un terminal (Ctrl+Alt+T) :
 ```bash
 sudo apt update && sudo apt full-upgrade -y
-nvidia-smi          # doit afficher la RTX 4060 Ti 16 Go et une version de driver
+nvidia-smi          # doit afficher la RTX 5060 Ti 16 Go, un driver >= 570 et « CUDA Version » >= 12.8
 lscpu | grep -E "Model name|Flags" | head -2
 free -h             # ~31 Go
 df -h /             # ~245 Go
 ```
 Si `nvidia-smi` ne répond pas, installe le driver recommandé : `sudo ubuntu-drivers install`, puis redémarre.
 
+> **Blackwell (RTX 50xx)** : NVIDIA n'y supporte que les modules noyau **« open »**. Le paquet doit être un `nvidia-driver-XXX-open` (XXX ≥ 570). Vérifie avec `ubuntu-drivers devices` avant d'installer ; si c'est la variante propriétaire qui est proposée, installe explicitement la variante `-open`.
+
 ## Étape 6 — Ensuite (on le fera ensemble avec Claude Code)
-1. Installer git, CMake, build-essential, Python (venv/uv) et le **CUDA Toolkit**. Je vérifierai d'abord la version compatible avec le driver au moment de l'installation.
+1. Installer git, CMake, build-essential, Python (venv/uv) et le **CUDA Toolkit ≥ 12.8** (minimum pour sm_120). Je vérifierai d'abord la version compatible avec le driver au moment de l'installation.
 2. Installer Claude Code sur Ubuntu.
 3. Copier ce dossier (`CLAUDE.md` + `docs/`) sur la tour, par exemple dans `~/a3b-engine`.
 4. Lancer la phase 0.

@@ -12,7 +12,7 @@ Le moteur n'améliore pas l'intelligence du modèle : il exécute les mêmes cal
 
 ## Machine cible
 ⚠️ Ce n'est PAS le PC sur lequel ce fichier a été rédigé (portable RTX 4060 Laptop 8 Go / 16 Go de RAM, qui ne sert qu'à préparer). Aucun bench ni profil n'est valable ailleurs que sur la tour.
-- GPU : NVIDIA RTX 4060 Ti 16 Go (Ada, sm_89, ~288 Go/s, 32 Mo de L2, **PCIe 4.0 x8**). **Seul GPU** : le Ryzen 5600X n'a pas d'iGPU, la carte affiche aussi le bureau (VRAM perdue, à mesurer). Benchs et profils se font donc **en headless**, avec un développement en SSH depuis le portable (D-020).
+- GPU : NVIDIA **RTX 5060 Ti 16 Go** (PNY ; Blackwell grand public, **sm_120**, GDDR7 128 bits, ~448 Go/s, 32 Mo de L2 ; carte en PCIe 5.0 x8 mais **liaison en PCIe 4.0 x8** car la plateforme 5600X est en Gen4). Specs constructeur à confirmer par `nvidia-smi` sur la tour (D-024). Toolchain : **CUDA ≥ 12.8** et driver NVIDIA en modules noyau « open ». **Seul GPU** : le Ryzen 5600X n'a pas d'iGPU, la carte affiche aussi le bureau (VRAM perdue, à mesurer). Benchs et profils se font donc **en headless**, avec un développement en SSH depuis le portable (D-020).
 - CPU : AMD Ryzen 5 5600X (Zen 3, 6 cœurs / 12 threads). SIMD : AVX2 + FMA. **Pas d'AVX-512, pas d'AVX-VNNI.**
 - RAM : 32 Go DDR4 G.Skill 3600 MT/s, dual channel (~57 Go/s théoriques, à mesurer en effectif).
 - Stockage : un seul SSD NVMe, partagé entre Windows et Linux.
@@ -51,7 +51,7 @@ Ta date de coupure est antérieure à la sortie de Qwen4 (open weights publiés 
 - Les points flous sont listés dans « Questions ouvertes » du fichier de référence : résous-les en lisant le code, pas en supposant.
 
 ## Modèle de performance (estimations à valider par la mesure)
-- Le décodage batch 1 est limité par la bande passante mémoire. **Mesuré dans l'en-tête du GGUF** (2026-12-11) : ≈ 3,27 Go lus par token, dont 0,57 Go d'experts routés (Q4_K), 0,54 Go de LM head (Q8_0) et ~2,2 Go d'autres poids denses (surtout Q8_0). Plafond théorique tout-VRAM : **~88 tok/s**. Les poids denses dominent : ils restent en VRAM.
+- Le décodage batch 1 est limité par la bande passante mémoire. **Mesuré dans l'en-tête du GGUF** (2026-12-11) : ≈ 3,27 Go lus par token, dont 0,57 Go d'experts routés (Q4_K), 0,54 Go de LM head (Q8_0) et ~2,2 Go d'autres poids denses (surtout Q8_0). Plafond théorique tout-VRAM : **~137 tok/s** à 448 Go/s (calcul, D-024). Les poids denses dominent : ils restent en VRAM.
 - Cœur Q4 ~21,4 Go (dont experts routés 18,1 Go, ~1,77 Mo par expert) contre ~14 Go de VRAM utilisable (moins le bureau, à mesurer) → une partie des experts en RAM. L'embedding `token_embd` (0,54 Go, une ligne lue par token) peut rester hors VRAM. PCIe x8 (~13 Go/s réels) : transférer des experts à la volée coûte cher.
 - Budget RAM serré : experts CPU (~7-8 Go) + PLE (11,5 Go en IQ4_NL, mesuré ; ~1,2 Ko lus par token) + OS, sur 32 Go. Le PLE est en mmap avec **lecture anticipée asynchrone** (les n-grammes sont connus dès le token choisi ; le PLE n'est requis qu'à la couche 2). Les experts CPU sont verrouillés en RAM (`mlock`). Amendement envisagé (D-017, à confirmer en phase 1) : des lectures explicites depuis le NVMe au lieu du mmap. Le PLE est en lecture seule, donc aucune écriture sur le SSD ; pas de swap pendant les benchs.
 - Cache KV : seules 10 couches en ont un (2 têtes KV × 256) → ≈ 20 Ko/token en fp16 (calcul maison), ~1,3 Go à 64K. Chaque Go de KV est un Go d'experts en moins en VRAM.
@@ -62,6 +62,7 @@ Ta date de coupure est antérieure à la sortie de Qwen4 (open weights publiés 
   4. Décodage spéculatif exact : MTP en profondeur 2, plus un spéculatif par n-gram / prompt lookup (le code réécrit recopie souvent le contexte). Le gain est plus faible avec de l'offload : vérifier k tokens touche plus d'experts.
   5. Cache des préfixes entre les tours (crucial pour Claude Code : gros préfixe système répété).
   6. *(Conditionnel, selon M1.2)* Cache dynamique d'experts en VRAM, alimenté par le PCIe inoccupé : localité entre tokens et préchargement par prédiction du routage L → L+1. Sans effet sur les sorties, puisque le vrai routage décide toujours.
+- Avec 448 Go/s côté GPU, la part CPU (experts en RAM, ~57 Go/s théoriques) pèse davantage dans le temps par token : chaque expert ramené en VRAM rapporte plus (D-024).
 - Pas de transfert d'experts par PCIe à chaque token : le CPU lit la RAM ~3× plus vite que le PCIe x8. Les experts en RAM sont **calculés par le CPU**. Pas de quantification par expert en v1 (D-021).
 
 ## Métriques et critère de réussite
@@ -97,7 +98,7 @@ Ta date de coupure est antérieure à la sortie de Qwen4 (open weights publiés 
 - Avant toute opération longue (téléchargement > 10 Go, build > 10 min) ou destructive : demande.
 
 ## Architecture du moteur
-- C++20 + CUDA (sm_89), CMake. Python pour les outils et la référence.
+- C++20 + CUDA (cible sm_120 ; binaires `89-real;120a-real` pour que les tests tournent aussi sur le portable en sm_89), CMake. Python pour les outils et la référence.
 - Poids : GGUF chargé en mmap. Placement des tenseurs (VRAM / RAM verrouillée / mmap) décidé par un fichier de placement généré à partir des stats de routage.
 - Tokenizer : **réutilisé** en v1 (HF `tokenizers` côté Python, une bibliothèque côté C++).
 - Périmètre v1 : texte seul, batch 1, contexte ≤ 128K (optimisé 64K), thinking supporté. Hors v1 : vision, batching multi-requêtes, multi-GPU, format EXL3 (v2, D-023).
