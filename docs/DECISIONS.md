@@ -162,3 +162,20 @@ Format : contexte, options, choix, raison. Les décisions D-001 à D-018 sont is
   - **Tensor cores FP4** : disponibles sur sm_120, mais les utiliser changerait la quantification (Règle 2, D-007). Hors périmètre v1 ; piste éventuelle pour la v2.
   - **Concurrents** : Basalt (Blackwell uniquement, NVFP4, donc avec perte) tourne désormais sur la tour ; le bench d'Atomic Engine sur 4060 Ti 8 Go n'est plus représentatif de notre carte. ExLlamaV3 : support sm_120 non vérifié (D-023, M6).
 - **Raison** : corriger toutes les hypothèses avant le premier bench (M0.2) ; aucun chiffre mesuré n'était encore enregistré, donc rien n'est invalidé dans `bench/RESULTS.md`.
+
+## D-025 — Prévoir une variante abliterated du même modèle
+- **Contexte** (2026-12-14) : l'utilisateur veut pouvoir lancer plus tard une version **abliterated** de Qwen4-35B-A3B. L'abliteration modifie certains poids pour retirer la « direction de refus », mais garde l'architecture : mêmes tenseurs, mêmes formes. Exemple repéré : `gbuzhf/Qwen4-35B-A3B-UD-Q4_K_XL-abliterated-GGUF`. Ses types de quantification et l'existence d'un fichier MTP associé sont **non vérifiés**.
+- **Options** : (a) ne rien prévoir ; (b) supporter la variante dès la v1 ; (c) une contrainte de conception dès la phase 2, avec le support effectif après la v1.
+- **Choix** : (c).
+- **Raison** :
+  - Le moteur reste spécialisé pour une seule architecture (40 couches, 3 DeltaNet + 1 QSA, 256 experts, PLE à la couche 1). Une variante de même architecture ne demande qu'un autre fichier de poids, pas d'autre code de modèle.
+  - Faire ce choix avant d'écrire le chargeur ne coûte presque rien ; le rattraper plus tard demanderait de retirer des constantes codées en dur.
+  - Le v1 reste sur le Q4_K_M de ggml-org (Règle 2) : les benchs et la comparaison à llama.cpp ne changent pas.
+- **Conséquences** :
+  - **Chargeur** : il lit les hyperparamètres dans le GGUF et les **vérifie** contre ceux que le moteur attend (arch `qwen4exp`, nombre de couches, d'experts, dimensions, couches PLE…). Un fichier incompatible est refusé avec un message clair. Les formes restent des constantes à la compilation (CUDA graph, kernels spécialisés).
+  - **Types de quantification** : ceux de la variante passent par l'interface « format de poids » (D-023). Un type non supporté est signalé au chargement, jamais ignoré.
+  - **Artefacts propres à chaque fichier de poids** : le fichier de placement, les stats de routage et le choix du fichier MTP sont rattachés au fichier de poids (nom + empreinte), pas globaux. Une variante demande de relancer la collecte des stats de routage sur le corpus de calibration.
+  - **Qualité** : la Règle 2 s'applique telle quelle à la variante. La référence est llama.cpp **sur le même fichier abliterated**, avec les mêmes bornes (top-1 ≥ 99,5 %, KLD < 1e-4).
+  - **MTP** : si la variante n'a pas sa propre tête MTP, la tête d'origine reste exacte grâce à la vérification ; seul le taux d'acceptation peut baisser, à mesurer.
+  - **Milestone** : support effectif après la v1 (après M4). Le choix du fichier précis se fera à ce moment-là, avec l'accord explicite de l'utilisateur (Règle 2).
+  - Les fine-tunes de même architecture (par exemple les variantes « distilled » entraînées sur des traces d'un autre modèle) seraient couverts par le même mécanisme, mais ne sont pas une cible. Un modèle distillé d'une autre architecture (plus petit, dense…) est hors périmètre.

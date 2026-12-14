@@ -103,6 +103,7 @@ Ta date de coupure est antérieure à la sortie de Qwen4 (open weights publiés 
 - Tokenizer : **réutilisé** en v1 (HF `tokenizers` côté Python, une bibliothèque côté C++).
 - Périmètre v1 : texte seul, batch 1, contexte ≤ 128K (optimisé 64K), thinking supporté. Hors v1 : vision, batching multi-requêtes, multi-GPU, format EXL3 (v2, D-023).
 - **Contrainte de conception (D-023)** : dès la phase 2, la lecture des poids passe par une interface « format de poids » (chargeur + kernels de produit matrice-vecteur par type). Le reste du moteur (HC, DeltaNet, QSA, routage MoE, graphe, spéculatif) n'en dépend pas, pour que l'EXL3 s'ajoute comme un module.
+- **Contrainte de conception (D-025)** : le chargeur lit et vérifie les hyperparamètres du GGUF (fichier incompatible = refus clair), et le placement, les stats de routage et le choix du MTP sont propres à chaque fichier de poids. But : accepter après la v1 une variante **abliterated** du même modèle, sans autre code de modèle.
 - Arborescence :
   ```
   engine/      # cœur C++/CUDA (loader, graphe de décodage)
