@@ -39,10 +39,13 @@ Ta date de coupure est antérieure à la sortie de Qwen4 (open weights publiés 
 
 ## RÈGLE N°2 : « sans perte de qualité », défini précisément
 - **Poids** : un seul fichier en v1, le **Q4_K_M de ggml-org** (+ son fichier MTP). On ne change pas de quantification sans accord explicite.
-- **Référence qualité = llama.cpp sur ce même fichier.** À poids identiques, nos logits doivent correspondre aux siens : top-1 identique sur ≥ 99,5 % des positions, KL divergence moyenne < 1e-4 sur le corpus d'évaluation. Les écarts dus à l'ordre des opérations en flottant sont acceptables dans ces bornes ; au-delà, c'est un bug.
+- **Référence qualité = llama.cpp sur ce même fichier.** Ce modèle amplifie les arrondis : un écart minuscule change les experts choisis, et llama.cpp comparé à lui-même (autre build ou autre backend) donne déjà une KLD de ~0,015 à 0,05 (D-026). La vérification se fait donc à trois niveaux :
+  1. **Par kernel** : même entrée que la référence, sortie dans la tolérance écrite dans le test.
+  2. **Modèle, routage imposé** (experts et sélection de l'indexer QSA repris de llama.cpp) : top-1 identique sur ≥ 99,5 % des positions, KL divergence moyenne < 1e-4 sur le corpus d'évaluation. Au-delà, c'est un bug.
+  3. **Modèle, routage libre** : KLD ≤ 1,2 × le plancher de bruit de llama.cpp contre lui-même (mesuré en M0.3), et perplexité à ± 1 %.
 - Pas de référence Q8_0 : elle ne servirait qu'à comparer des quantifications entre elles, ce qui est hors périmètre (cf. `docs/DECISIONS.md`, D-008).
 - **Interdit sans accord explicite** (ces techniques changent les sorties) : réduire le nombre d'experts actifs, sauter des experts ou des couches, recalibrer le routeur, quantifier le cache KV ou l'état DeltaNet plus que la baseline, faire de l'attention approximative au-delà de ce que QSA fait nativement, faire du décodage spéculatif sans vérification exacte.
-- Décodage spéculatif (MTP) : la vérification doit garantir la même distribution de sortie (greedy exact ; échantillonnage par rejet correct en mode sampling).
+- Décodage spéculatif (MTP) : la vérification doit garantir la même distribution de sortie (greedy exact ; échantillonnage par rejet correct en mode sampling). Cela suppose des kernels de décodage au résultat identique au bit près pour 1 ou k tokens (D-030).
 
 ## Ce qu'on sait du modèle (détails dans docs/qwen4-35b-a3b-reference.md)
 - 40 couches = 10 × [3 Gated DeltaNet + 1 Qwen Sparse Attention], chaque couche suivie d'un MoE (256 experts, 8 routés + 1 partagé, intermediate 512). hidden 2048, vocab 248 320, 4 flux résiduels (hyper-connections).
@@ -55,21 +58,24 @@ Ta date de coupure est antérieure à la sortie de Qwen4 (open weights publiés 
 - Cœur Q4 ~21,4 Go (dont experts routés 18,1 Go, ~1,77 Mo par expert) contre ~14 Go de VRAM utilisable (moins le bureau, à mesurer) → une partie des experts en RAM. L'embedding `token_embd` (0,54 Go, une ligne lue par token) peut rester hors VRAM. PCIe x8 (~13 Go/s réels) : transférer des experts à la volée coûte cher.
 - Budget RAM serré : experts CPU (~7-8 Go) + PLE (11,5 Go en IQ4_NL, mesuré ; ~1,2 Ko lus par token) + OS, sur 32 Go. Le PLE est en mmap avec **lecture anticipée asynchrone** (les n-grammes sont connus dès le token choisi ; le PLE n'est requis qu'à la couche 2). Les experts CPU sont verrouillés en RAM (`mlock`). Amendement envisagé (D-017, à confirmer en phase 1) : des lectures explicites depuis le NVMe au lieu du mmap. Le PLE est en lecture seule, donc aucune écriture sur le SSD ; pas de swap pendant les benchs.
 - Cache KV : seules 10 couches en ont un (2 têtes KV × 256) → ≈ 20 Ko/token en fp16 (calcul maison), ~1,3 Go à 64K. Chaque Go de KV est un Go d'experts en moins en VRAM.
-- Leviers sans perte, par gain attendu :
-  1. Placement des experts expert par expert (et non couche par couche), guidé par les stats de routage mesurées sur le corpus de calibration. Vérifier d'abord ce que fait déjà `--moe-cache-mib` de llama.cpp.
-  2. Fusion des kernels et capture de toute l'étape de décodage dans un CUDA graph ; à terme, kernels persistants / « megakernel » (possible car graphe statique, batch 1, un seul modèle).
-  3. Recouvrement CPU/GPU dans chaque couche MoE, avec des kernels CPU AVX2 optimisés pour le 5600X.
-  4. Décodage spéculatif exact : MTP en profondeur 2, plus un spéculatif par n-gram / prompt lookup (le code réécrit recopie souvent le contexte). Le gain est plus faible avec de l'offload : vérifier k tokens touche plus d'experts.
+- Leviers sans perte, dans l'ordre prévu (D-029). llama.cpp en a déjà une partie (cache d'experts, MTP, recouvrement CPU/GPU depuis le 2026-12-16) : c'est lui qu'il faut battre.
+  1. Cache d'experts en VRAM, expert par expert. Politique et taille choisies avec le simulateur de M1.2 ; préchargement par prédiction du routage L → L+1 si les mesures le justifient.
+  2. Décodage spéculatif exact : MTP en profondeur 2, plus un spéculatif par n-gram / prompt lookup (le code réécrit recopie souvent le contexte). Vérifier k tokens touche plus d'experts, donc le gain dépend du cache.
+  3. Fusion des kernels et capture de toute l'étape de décodage dans un CUDA graph ; à terme, kernels persistants / « megakernel » (possible car graphe statique, batch 1, un seul modèle).
+  4. *(Conditionnel, D-029)* Experts absents du cache calculés par le CPU, en recouvrement avec le GPU, avec des kernels AVX2 optimisés pour le 5600X.
   5. Cache des préfixes entre les tours (crucial pour Claude Code : gros préfixe système répété).
-  6. *(Conditionnel, selon M1.2)* Cache dynamique d'experts en VRAM, alimenté par le PCIe inoccupé : localité entre tokens et préchargement par prédiction du routage L → L+1. Sans effet sur les sorties, puisque le vrai routage décide toujours.
 - Avec 448 Go/s côté GPU, la part CPU (experts en RAM, ~57 Go/s théoriques) pèse davantage dans le temps par token : chaque expert ramené en VRAM rapporte plus (D-024).
-- Pas de transfert d'experts par PCIe à chaque token : le CPU lit la RAM ~3× plus vite que le PCIe x8. Les experts en RAM sont **calculés par le CPU**. Pas de quantification par expert en v1 (D-021).
+- **Experts absents de la VRAM** : par défaut, le GPU les lit directement en RAM épinglée, sans synchronisation par couche. Les faire calculer par le CPU (qui lit la RAM ~3× plus vite que le PCIe x8) n'est envisagé que si les défauts de cache coûtent > 10 % du temps par token (D-029). Pas de quantification par expert en v1 (D-021).
 
 ## Métriques et critère de réussite
 - **Métrique phare** : tok/s en décodage, batch 1, à **32K** de contexte.
 - **Secondaires** : prefill tok/s ; temps jusqu'au premier token (TTFT) avec cache de préfixes, mesuré en **rejouant une vraie trace de session Claude Code** (enregistrée en phase 0) ; VRAM ; KLD.
-- **Baseline** : llama.cpp réglé, sur un **commit figé**, re-benché à chaque jalon (il progresse chaque semaine sur ce modèle).
-- **Réussite** : ≥ +10 % en décodage face au llama.cpp réglé de la même date, à qualité égale. Ce n'est pas un critère d'abandon : le projet continue même si le gain n'est pas garanti.
+- **Baseline** : llama.cpp réglé, sur un **commit figé** (mis à jour en M0.2), re-benché à chaque jalon (il progresse chaque semaine sur ce modèle). Deux baselines : sans spéculatif, et avec MTP. Réglage : `docs/baseline-llamacpp.md` (D-028).
+- **Réussite, en trois paliers** (D-027) :
+  1. **Juste** : Règle n°2 respectée (fin de M2.4).
+  2. **À travail égal** : ≥ +10 % en décodage face au llama.cpp réglé de la même date, sans spéculatif (fin de phase 3).
+  3. **En usage réel** : ≥ llama.cpp + MTP réglé de la même date, spéculatif exact des deux côtés (fin de phase 3).
+- L'écart avec Basalt et ExLlamaV3 (avec perte) est publié à titre indicatif. Le record absolu n'est pas l'objectif, et rien de tout cela n'est un critère d'abandon.
 
 ## Corpus
 - Code uniquement. Répartition : **Python 35 %, Rust 35 %, C++ 12,5 %, C# 12,5 %, C 5 %**.
@@ -101,9 +107,10 @@ Ta date de coupure est antérieure à la sortie de Qwen4 (open weights publiés 
 - C++20 + CUDA (cible sm_120 ; binaires `89-real;120a-real` pour que les tests tournent aussi sur le portable en sm_89), CMake. Python pour les outils et la référence.
 - Poids : GGUF chargé en mmap. Placement des tenseurs (VRAM / RAM verrouillée / mmap) décidé par un fichier de placement généré à partir des stats de routage.
 - Tokenizer : **réutilisé** en v1 (HF `tokenizers` côté Python, une bibliothèque côté C++).
-- Périmètre v1 : texte seul, batch 1, contexte ≤ 128K (optimisé 64K), thinking supporté. Hors v1 : vision, batching multi-requêtes, multi-GPU, format EXL3 (v2, D-023).
+- Périmètre v1 : texte seul, batch 1, contexte ≤ 128K (optimisé 64K), thinking supporté. Hors v1 : vision, batching multi-requêtes, multi-GPU, second format de poids (v2, D-023).
 - **Contrainte de conception (D-023)** : dès la phase 2, la lecture des poids passe par une interface « format de poids » (chargeur + kernels de produit matrice-vecteur par type). Le reste du moteur (HC, DeltaNet, QSA, routage MoE, graphe, spéculatif) n'en dépend pas, pour que l'EXL3 s'ajoute comme un module.
 - **Contrainte de conception (D-025)** : le chargeur lit et vérifie les hyperparamètres du GGUF (fichier incompatible = refus clair), et le placement, les stats de routage et le choix du MTP sont propres à chaque fichier de poids. But : accepter après la v1 une variante **abliterated** du même modèle, sans autre code de modèle.
+- **Contraintes de conception (D-030)** : (1) chaque kernel de décodage donne le même résultat au bit près, que la passe traite 1 ou k tokens ; (2) pas de synchronisation CPU/GPU par couche : table des experts sur le GPU, adresses fixes d'une passe à l'autre.
 - Arborescence :
   ```
   engine/      # cœur C++/CUDA (loader, graphe de décodage)
@@ -116,19 +123,24 @@ Ta date de coupure est antérieure à la sortie de Qwen4 (open weights publiés 
   ```
 
 ## Phases et critères de sortie
-0. **Baseline et outillage.** Ubuntu installé (cf. `docs/setup-dual-boot.md`), driver + CUDA, llama.cpp buildé sur un commit figé, Q4_K_M + MTP téléchargés. Réglage optimal (flags vérifiés dans le code actuel). Enregistrement d'une trace Claude Code réelle. Scripts de bench reproductibles (décodage à 32K et 64K, prefill, TTFT). Harnais de qualité (top-1/KLD contre llama.cpp). Repo `a3b-engine` publié. → Sortie : chiffres baseline dans `bench/RESULTS.md`.
-1. **Profilage.** nsys sur llama.cpp en décodage (GPU/CPU, kernels par token, temps par type d'op). Constitution du corpus (calibration/évaluation) et collecte des IDs d'experts routés par couche. → Sortie : `docs/PROFILING.md` + popularité des experts + estimation chiffrée des gains par levier.
-1.5. **Référence Python** (écrite par l'utilisateur). Lecture du GGUF (paquet `gguf`), chaque couche implémentée simplement, en tranches verticales (voir phase 2). → Sortie : logits proches de llama.cpp, et un oracle pour tous les tests de kernels.
+0. **Baseline et outillage.** Ubuntu installé (cf. `docs/setup-dual-boot.md`), driver + CUDA, llama.cpp buildé sur un commit figé, Q4_K_M + MTP téléchargés. Réglage optimal (flags vérifiés dans le code actuel). Ticket type exécuté par Claude Code branché sur `llama-server`, qui sert déjà `/v1/messages` (D-031) ; cette session donne la trace réelle. Plancher de bruit de llama.cpp contre lui-même (D-026). Scripts de bench reproductibles (décodage à 32K et 64K, prefill, TTFT). Harnais de qualité (top-1/KLD contre llama.cpp). Repo `a3b-engine` publié. → Sortie : plancher de bruit, deux baselines et bornes hautes dans `bench/RESULTS.md`.
+1. **Profilage.** nsys sur llama.cpp en décodage (GPU/CPU, kernels par token, temps par type d'op). Constitution du corpus (calibration/évaluation) et collecte des IDs d'experts routés par couche. Simulateur de cache d'experts en Python, rejoué sur ces traces (D-029). → Sortie : `docs/PROFILING.md` + défauts de cache par token selon la taille et la politique + estimation chiffrée des gains par levier.
+1.5. **Référence Python** (écrite par l'utilisateur). Lecture du GGUF (paquet `gguf`), chaque couche implémentée simplement, en tranches verticales (voir phase 2). → Sortie : Règle 2 de niveau 2 (routage imposé) face à llama.cpp, et un oracle pour tous les tests de kernels.
 2. **Moteur C++/CUDA correct**, en tranches verticales, chacune validée contre les dumps de llama.cpp et la référence Python :
    1. embedding → couche 0 complète (hyper-connections + DeltaNet + MoE) ;
    2. couches 0-3 (premier bloc QSA + indexer) ;
    3. PLE à la couche 2 ;
    4. 40 couches + LM head → **premier token correct** ;
-   → Sortie : génération identique à llama.cpp selon la Règle 2, même lente.
-3. **Performance.** Leviers 1 à 3, chacun benché séparément. → Sortie : battre la baseline, sans régression de qualité.
-4. **MTP + service.** Décodage spéculatif exact, cache de préfixes, serveur en streaming pour Claude Code, tests d'appels d'outils. → Sortie : cibles atteintes ou écart expliqué.
+   → Sortie : Règle 2 respectée (palier 1), même si c'est lent.
+3. **Performance**, chaque levier benché séparément, dans cet ordre par défaut (D-029, révisable en fin de M1.1 par D-022) :
+   1. cache d'experts en VRAM ;
+   2. spéculatif exact : MTP, puis n-gram ;
+   3. fusion de kernels et CUDA graph ;
+   4. *(conditionnel)* experts calculés par le CPU, en recouvrement.
+   → Sortie : paliers 2 et 3 (D-027), ou écart expliqué, sans régression de qualité.
+4. **Service.** Cache de préfixes, serveur en streaming pour Claude Code, tests d'appels d'outils. → Sortie : v1 utilisable au quotidien depuis Claude Code.
 5. **Portage Windows natif** (MSVC + CUDA), après la v1.
-6. **v2 : module de poids EXL3** (D-023). Le moteur lit en plus le format EXL3 (cible : `Mia-AiLab/Qwen4-35B-A3B-EXL3-v2-16GB`, 2,5 bpw, tout en VRAM, sans offload) pour viser un débit nettement plus élevé, avec une perte de qualité acceptée (~2-3 points de top-1 face au BF16). → Sortie : sorties identiques à ExLlamaV3 sur le même fichier (critère à préciser), débit comparé au Q4_K_M et à ExLlamaV3.
+6. **v2 : second format de poids** (D-023), à choisir au début de M6 entre EXL3 (cible : `Mia-AiLab/Qwen4-35B-A3B-EXL3-v2-16GB`, 2,5 bpw, tout en VRAM, sans offload) et NVFP4 (natif sur sm_120), pour viser un débit nettement plus élevé, avec une perte de qualité acceptée (~2-3 points de top-1 face au BF16). → Sortie : sorties conformes au moteur de référence du format choisi, sur le même fichier (critère à préciser), débit comparé au Q4_K_M et à ce moteur.
 
 ## Points en suspens
-- **API du serveur** : Anthropic Messages (`/v1/messages`) acceptée provisoirement, car Claude Code parle ce format (via `ANTHROPIC_BASE_URL`). À réexaminer en phase 4 : vérifier l'état de l'art à ce moment-là (proxy, support natif côté Claude Code, format des appels d'outils de Qwen4). Voir `docs/DECISIONS.md`, D-013.
+- **API du serveur** : Anthropic Messages (`/v1/messages`) acceptée provisoirement, car Claude Code parle ce format (via `ANTHROPIC_BASE_URL`). Testée dès M0.2 avec llama.cpp, qui la sert déjà ; critères de réexamen en M4 dans `docs/DECISIONS.md`, D-013 et D-031.

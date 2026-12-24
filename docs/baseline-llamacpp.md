@@ -1,6 +1,6 @@
 # Baseline llama.cpp : flags et configuration de départ (issue #10)
 
-Lu dans le code du sous-module `third_party/llama.cpp`, tag **b13186** (`d3178706`), le 2026-12-11. Les références `fichier:ligne` valent pour ce SHA. **Aucun chiffre de perf ici** : la config se règle sur la tour (M0.3).
+Lu dans le code du sous-module `third_party/llama.cpp`, tag **b13186** (`d3178706`), le 2026-12-11. Les références `fichier:ligne` valent pour ce SHA. **Aucun chiffre de perf mesuré chez nous ici** : la config se règle sur la tour (M0.3). Révisé le 2026-12-24 (D-026, D-028) : grille du cache d'experts, mode de chargement, mise à jour du commit, plancher de bruit.
 
 ## 1. Les flags utiles, d'après le code
 
@@ -52,7 +52,8 @@ Lu dans le code du sous-module `third_party/llama.cpp`, tag **b13186** (`d317870
 - **Politique de remplacement** « ClassLRU » (`src/llama-moe-cache.cpp:45-50`) : un score CRF (récence + fréquence) avec une demi-vie de N tokens, conservé même après éviction ; une liste LRU par classe de fréquence (log2 du CRF) ; la victime est un slot vide, sinon celui qui maximise âge / 2^classe.
 - **Défaut de cache** : soit **téléversé** sur le GPU (PCIe), soit **calculé par le CPU**, selon `--moe-cache-cpu-share`. Défaut : 100 % téléversé.
 - Pour les petits ubatchs (décodage), le GPU fait la recherche et la copie **dans le graphe** quand il sait lire la mémoire hôte. Si les experts en mmap ne tiennent pas en RAM, les téléversements passent en Direct I/O.
-- Pages verrouillées : au plus la moitié de la RAM, en laissant 4 Gio libres (`src/llama-moe-cache.cpp:880`).
+- Pages verrouillées en mmap : au plus **RAM/2 − 4 Gio** (`src/llama-moe-cache.cpp:880-887`), soit ~12 Gio sur 32, pour ~17 Gio d'experts. Le reste est téléversé plus lentement.
+- **Condition du chemin rapide** (recherche et remplissage dans le graphe, passes de 1 à 8 tokens) : les experts doivent être dans le buffer hôte de CUDA (`supports_in_graph`, `src/llama-moe-cache.cpp:1563-1595`). D'après le code, c'est le cas avec `--load-mode none`, pas en mmap. Signe à chercher dans les logs : `look up and fill the cache within the graph`.
 
 **Conséquences pour le projet** (à noter dans DECISIONS au moment de M1.1) :
 - La baseline a **déjà** un placement dynamique expert par expert. Notre levier 1 (placement statique par popularité) et notre levier 6 (cache dynamique) ne partent donc pas de zéro : ils doivent battre ce cache-là, pas `--n-cpu-moe` seul.
@@ -77,21 +78,63 @@ M=models/Qwen4-35B-A3B-Q4_K_M-00001-of-00003.gguf   # les fichiers 00002/00003 s
 ### 3.2 Décodage avec le cache d'experts : balayage avec `llama-server`
 ```bash
 ./build/bin/llama-server -m $M -ngl 99 -fa on -t 6 -np 1 -c 32768 --jinja \
-    --n-cpu-moe <N> --moe-cache-mib <M> --moe-cache-cpu-share <S> \
-    --load-mode mmap+mlock --lazy-mode auto --cache-ram 0
+    -cmoe --moe-cache-mib <M> --moe-cache-cpu-share <S> \
+    --load-mode <L> --lazy-mode auto --cache-ram 0
 ```
-Grille : N ∈ {meilleur N de 3.1, +4, +8}, M ∈ {0, 1024, 2048, 3072}, S ∈ {0, 0.5, 1}. Mesure : tok/s en décodage sur un prompt de 32K, médiane de 5 runs, par un script de bench (M0.3).
-- `mmap+mlock` : les experts CPU restent en RAM (pas de swap, cf. D-017 amendé).
-- `--cache-ram 0` pour les benchs de décodage (8 Go de RAM rendus). Pour le TTFT sur la trace Claude Code, faire une **variante avec cache de prompts** (c'est l'équivalent de notre cache de préfixes).
+Tous les experts partent en RAM (`-cmoe`), et la VRAM libre va au cache. Balayage **un paramètre à la fois**, dans cet ordre :
+1. **L** ∈ {`none`, `mmap+mlock`}, à M = 8192 et S = 0. `none` est attendu gagnant (§ 2).
+2. **M** ∈ {4096, 6144, 8192, 9216, 10240, puis +512 jusqu'à la limite de VRAM}, à S = 0.
+3. **S** ∈ {0, 0.25, 0.5, 0.75, 1}, au meilleur M.
+4. `-ub` ∈ {512, 1024, 2048} et `-t` ∈ {5, 6, 12}, au meilleur couple (M, S).
 
-### 3.3 Avec MTP (baseline secondaire, à comparer à notre M4.1)
+Mesure : tok/s en décodage sur un prompt de 32K, médiane de 5 runs, par un script de bench (M0.3). `scripts/moe-cache-tune.py`, déjà présent dans b13186, automatise une partie du balayage et sert de contrôle.
+- **RAM** : `none` charge ~17,4 Gio (experts et `token_embd`) en mémoire épinglée. Le PLE reste lu à la demande, car `lazy-mode auto` fonctionne aussi hors mmap (`src/llama-model-loader.cpp:1592`). Vérifier avec `free -h`, et couper le swap (D-017).
+- `--cache-ram 0` pour les benchs de décodage (8 Go de RAM rendus). Pour le TTFT sur la trace Claude Code, faire une **variante avec cache de prompts** (c'est l'équivalent de notre cache de préfixes).
+- **Ordre de grandeur externe**, non reproduit (`arczhi/5060ti-qwen4`, RTX 5060 Ti 16 Go, Ryzen 9 9950X, KV q8_0, MTP, prompt de ~1 500 tokens) : 49 tok/s sans cache, 67 avec `-ncmoe 24` et 2 Gio, 127 avec `-cmoe` et 10 Gio. L'ancienne grille s'arrêtait à 3 Gio.
+
+### 3.3 Avec MTP (seconde baseline officielle, palier 3 de D-027)
 ```bash
 ... (config 3.2 retenue) \
     --spec-type draft-mtp -md models/mtp-Qwen4-35B-A3B-Q4_0.gguf --spec-draft-n-max 2
 ```
-Balayer `--spec-draft-n-max` ∈ {1, 2, 3}. Optionnel : ajouter `ngram-mod` (`--spec-type draft-mtp,ngram-mod`) et mesurer sur la trace Claude Code.
+Balayer `--spec-draft-n-max` ∈ {1, 2, 3}, puis revérifier M : le brouillon MTP (~1,1 Go) prend de la place au cache d'experts. Optionnel : ajouter `ngram-mod` (`--spec-type draft-mtp,ngram-mod`) et mesurer sur la trace Claude Code.
 
 ### 3.4 Points à trancher (décisions de l'utilisateur)
 - **Cache KV** : f16 (proposé, référence qualité) ou q8_0 ? La fiche de référence signale que q8_0 passe par un kernel sparse-FA plus rapide (non vérifié dans le code). Proposition : baseline officielle en **f16**, et une ligne q8_0 en information dans `bench/RESULTS.md`.
 - **Threads** : `-t 6` (cœurs physiques) proposé ; tester 5, 6 et 12.
-- **Baseline officielle** = la meilleure des configs 3.1 et 3.2 (sans spéculatif). La config 3.3 est rapportée à part.
+- **Baselines officielles** (D-027, D-028) : la meilleure des configs 3.1 et 3.2 (sans spéculatif, palier 2), et la config 3.3 (avec MTP, palier 3).
+
+## 4. Mise à jour du commit figé (M0.2)
+
+À faire juste avant le build, puis ne plus changer jusqu'à la fin de M1.1. Les références `fichier:ligne` de ce document valent pour b13186 : revérifier celles qu'on utilise encore. Changements fusionnés depuis, lus dans les PR le 2026-12-24 :
+
+| PR | Fusionnée | Effet |
+|---|---|---|
+| #33473 | 2026-12-15 | Le cache d'experts occupe pendant le décodage la VRAM réservée au prefill |
+| #34769 | 2026-12-15 | Kernels MoE plus larges sur Blackwell (prefill, +5 à 8 % pour `-ub` 128 à 512 selon la PR, rien en décodage) |
+| #34267 | 2026-12-16 | Part CPU calculée **en parallèle** du GPU, dans le graphe (notre levier 3) |
+| #34318 | 2026-12-17 | `--moe-cache-fit` : choisit seul les réglages du cache |
+| #34973 | 2026-12-17 | Même fusion de kernels avec ou sans recherche dans le graphe |
+| #35301 | 2026-12-21 | Préchauffage du cache au chargement (`LLAMA_MOE_CACHE_WARMUP=0` pour le couper) |
+| #35512 | 2026-12-23 | Expert partagé calculé pendant les transferts PCIe |
+
+Après la mise à jour, `--moe-cache-fit` devient le point de départ du balayage 3.2. Il ne règle pas `--moe-cache-cpu-share`, qui reste à balayer.
+
+## 5. Plancher de bruit (Règle 2, niveau 3 de D-026)
+
+À mesurer **avant** les baselines de vitesse : llama.cpp contre lui-même, même build, même fichier, corpus d'évaluation.
+
+```bash
+# 1. Référence CPU
+./build/bin/llama-perplexity -m $M -f eval.txt -c 512 --chunks 32 \
+    --device none -ngl 0 --kl-divergence-base kld-cpu.bin
+# 2. CUDA contre CPU
+./build/bin/llama-perplexity -m $M -c 512 --chunks 32 -ngl 99 -fa on \
+    -cmoe --moe-cache-mib 8192 --load-mode none \
+    --kl-divergence-base kld-cpu.bin --kl-divergence
+```
+- Le cache GPU est nécessaire à l'étape 2 : avec `-cmoe` seul, les experts seraient calculés par le CPU des deux côtés, et le bruit serait sous-estimé.
+- Refaire une mesure à `-c 4096` : au-delà de 2 048 tokens, l'indexer QSA commence à écarter des blocs, ce qui ajoute une source de bruit.
+- **Taille du fichier de logits** : ~0,5 Mo par position évaluée (248 320 valeurs sur 16 bits), et la moitié de chaque bloc est évaluée. Soit ~4 Go pour 32 blocs de 512, et ~33 Go pour 32 blocs de 4 096 : réduire `--chunks` à 8 dans ce cas.
+- Résultat à noter dans `bench/RESULTS.md` : KLD moyenne, KLD au 99e centile, top-1 et rapport des perplexités.
+- Ordre de grandeur externe : KLD 0,046 et top-1 93,1 % entre CPU et Vulkan sur ce même Q4_K_M (issue llama.cpp #34491).
