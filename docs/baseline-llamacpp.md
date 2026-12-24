@@ -19,7 +19,7 @@ Lu dans le code du sous-module `third_party/llama.cpp`, tag **b13186** (`d317870
 | Flag | Emplacement | Ce qu'il fait |
 |---|---|---|
 | `-lm, --load-mode auto\|none\|mmap\|mlock\|mmap+mlock\|dio` | `common/arg.cpp:2678` | Mode de chargement. Défaut `auto` (mmap si possible). `mmap+mlock` verrouille en RAM (pas de swap). `dio` = Direct I/O. |
-| `-lzm, --lazy-mode on\|auto\|off` | `common/arg.cpp:2697` | Lecture **à la demande** de certains tenseurs marqués par l'archi (le PLE `per_layer_token_embd`). `auto` (défaut) = activé pour les tenseurs **> 4 Gio**, donc pour le PLE de 11,5 Go. Mécanisme : mmap + `POSIX_MADV_RANDOM` sur ces plages, sans préchargement (`src/llama-mmap.cpp:745-747`). |
+| `-lzm, --lazy-mode on\|auto\|off` | `common/arg.cpp:2697` | Lecture **à la demande** de certains tenseurs marqués par l'archi (le PLE `per_layer_token_embd`). `auto` (défaut) = activé pour les tenseurs **> 4 Gio**, donc pour le PLE de 11,5 Go. Mécanisme : mmap + `POSIX_MADV_RANDOM` sur ces plages, sans préchargement (`src/llama-mmap.cpp:746-748`). |
 | `--ple, --shard FICHIER,…` | `common/arg.cpp:3052` | **Simple alias de `--shard`** : ajoute des fichiers GGUF au modèle, n'importe où sur le disque. Inutile pour le Q4_K_M ggml-org, dont le PLE est déjà dans le fichier 00002. Sert à remplacer le PLE par une autre précision (cf. veille, signet A). |
 | `-ot "per_layer_token_embd=CPU"` | | Inutile en pratique : le PLE est déjà lu à la demande avec `lazy-mode auto`. |
 
@@ -134,6 +134,7 @@ Après la mise à jour, `--moe-cache-fit` devient le point de départ du balayag
     --kl-divergence-base kld-cpu.bin --kl-divergence
 ```
 - Le cache GPU est nécessaire à l'étape 2 : avec `-cmoe` seul, les experts seraient calculés par le CPU des deux côtés, et le bruit serait sous-estimé.
+- Flags propres à cette mesure (`common/arg.cpp`) : `--kl-divergence-base` `:2508`, `--kl-divergence` `:2501`, `--chunks` `:1740`, `--device` `:2725`.
 - Refaire une mesure à `-c 4096` : au-delà de 2 048 tokens, l'indexer QSA commence à écarter des blocs, ce qui ajoute une source de bruit.
 - **Taille du fichier de logits** : ~0,5 Mo par position évaluée (248 320 valeurs sur 16 bits), et la moitié de chaque bloc est évaluée. Soit ~4 Go pour 32 blocs de 512, et ~33 Go pour 32 blocs de 4 096 : réduire `--chunks` à 8 dans ce cas.
 - Résultat à noter dans `bench/RESULTS.md` : KLD moyenne, KLD au 99e centile, top-1 et rapport des perplexités.
