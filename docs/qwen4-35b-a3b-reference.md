@@ -1,6 +1,6 @@
 # Qwen4-35B-A3B — fiche de référence vérifiée
 
-Dernière vérification : 2026-12-09 (faite depuis claude.ai) ; nom d'arch et carte du code vérifiés le 2026-12-11 dans le sous-module. Toute info susceptible d'avoir changé (flags, PR, perfs, fichiers) doit être revérifiée avant usage. Mettre à jour la date et la source à chaque modification.
+Dernière vérification : 2026-12-09 (faite depuis claude.ai) ; nom d'arch et carte du code vérifiés le 2026-12-11 dans le sous-module ; formules des blocs HC, DeltaNet et MoE vérifiées le 2026-12-25. Toute info susceptible d'avoir changé (flags, PR, perfs, fichiers) doit être revérifiée avant usage. Mettre à jour la date et la source à chaque modification.
 
 ## Sortie
 - Open weights publiés le 3-4 déc. 2026 (Qwen/Qwen4-35B-A3B + Qwen/Qwen4-35B-A3B-FP8), Apache-2.0.
@@ -167,6 +167,137 @@ Ordre des formes : ggml (`ne0` = dimension contiguë en premier). « DeltaNet (3
 | `blk.{i}.nextn.hc_head_up.weight` | 40 | [256, 8192] Q4_0 | 1.1 Mio |
 | `blk.{i}.nextn.hnorm.weight` | 40 | [8192] F32 | 0.0 Mio |
 
+## Blocs : formules exactes (hyper-connections, DeltaNet, MoE)
+Vérifié le 2026-12-25 dans deux implémentations indépendantes, qui concordent :
+- **HF** : `modeling_qwen4_moe.py` de transformers **v5.27.1** (`7c10499824af65dad91c0f7e0122ab6282d5994c`), dossier `src/transformers/models/qwen4_moe/`. C'est la classe du `config.json` officiel (`model_type: qwen4_moe`). Ne pas confondre avec les dossiers voisins `qwen4` et `qwen4_exp`, prévus pour d'autres `model_type`.
+- **llama.cpp** : sous-module b13186 (`d3178706`). Sauf mention contraire, les lignes sont celles de `src/models/qwen4exp.cpp`.
+
+Notations : `T` tokens, `h = 2048`, `n_hc = 4` flux, `⊙` produit terme à terme. Les formes suivent l'ordre mathématique (lignes × colonnes) : `W [a × b]` va de `b` vers `a`, soit `[b, a]` dans la table GGUF. Aucun biais, sauf `ssm_dt.bias`.
+
+### Enchaînement d'une couche
+```
+R [T × 4 × 2048]                         # résidu à 4 flux
+R = répéter(embedding(token), 4 fois)    # avant la couche 0 : 4 copies identiques
+
+pour chaque couche l = 0..39 :
+    si l == 1 :  R = R + PLE(R, n-grammes)           # détails : ticket #4
+    x, w = HC_mix(R ; hc_attn_*)                     # x [T × 2048], w [T × 4]
+    y    = DeltaNet(x)  ou  QSA(x) si l % 4 == 3
+    R    = HC_combine(R, y, w)
+    x, w = HC_mix(R ; hc_ffn_*)
+    y    = MoE(x)
+    R    = HC_combine(R, y, w)
+
+x      = HC_mix(R ; output_hc_*)         # sans w : pas de tenseur inject
+logits = output.weight · x               # [248320 × 2048]
+```
+- Il n'y a **aucune autre norme** : `hc_*_norm` remplace la norme d'entrée de chaque bloc, et `output_hc_norm` remplace la norme finale.
+- Le MTP lit `R` **avant** le mélangeur final (l. 566).
+- Sources : HF `:1540-1575` (couche), `:1663-1678` (modèle) ; llama.cpp `:501`, `:507-564`, `:578-586`.
+
+### Hyper-connections
+```
+HC_mix(R) :
+    pour chaque flux s :
+        N[s] = R[s] / sqrt(moyenne(R[s]²) + 1e-6)  ⊙ γ[s]      # RMSNorm par flux (sur 2048, pas sur 8192)
+    n  = aplatir(N)                                            # [8192]
+    lo = SiLU( (W_down · n) / 4 )                              # [256]   la division est AVANT le SiLU
+    G  = sigmoid( W_up · lo )                                  # [8192] → [4 × 2048], une porte par composante
+    x  = (1/4) · Σ_s  G[s] ⊙ N[s]                              # [2048]  mélange du résidu NORMALISÉ
+    w  = 2 · sigmoid( (W_inject · n) / 4 )                     # [4]     un poids par flux
+    renvoyer x, w
+
+HC_combine(R, y, w) :
+    R[s] = R[s] + w[s] · y          pour chaque flux s         # résidu d'origine, NON normalisé
+```
+**Réponse à la question ouverte** : l'ordre est norme par flux → portes → moyenne. Les portes et `w` sont calculés à partir du même résidu normalisé, avant le bloc. `w` vaut 1 quand `W_inject · n = 0` : on retrouve alors un résidu classique.
+
+| Symbole | Tenseur GGUF (`blk.{i}.`) | Forme | Rôle |
+|---|---|---|---|
+| γ | `hc_{attn,ffn}_norm` | [4 × 2048] (stocké [8192]) | gain de la norme, **déjà sous la forme 1 + w** |
+| W_down ‖ W_inject | `hc_{attn,ffn}_down_inject` | [260 × 8192] | lignes 0-255 = W_down, lignes 256-259 = W_inject |
+| W_up | `hc_{attn,ffn}_up` | [8192 × 256] | portes |
+| sortie | `output_hc_{norm,down,up}` | [8192], [256 × 8192], [8192 × 256] | mélangeur final |
+
+Sources : HF `:1494-1522` (mélange), `:1567-1568` (recombinaison), `:76-96` (norme) ; llama.cpp `:362` (`build_hc_mix`), `:431` (`build_hc_combine`).
+
+### Gated DeltaNet (30 couches)
+`H_k = 16` têtes K, `H_v = 32` têtes V, `d = 128`.
+```
+État par couche : C [3 × 8192] (3 dernières entrées de la conv), S [32 × 128 × 128], en fp32, nuls au départ
+
+qkv ‖ z = W_qkvz · x                       # [8192] ‖ [4096]
+β ‖ α   = W_ba · x                         # [32] ‖ [32]
+
+# convolution causale, un filtre de 4 par canal, puis SiLU
+u[c] = SiLU( Σ_{t=0..3} K[c, t] · fenêtre[t, c] )     # fenêtre = C (de la plus ancienne à la plus récente) puis qkv
+C    = 3 dernières lignes de la fenêtre               # AVANT conv et SiLU
+
+q [16 × 128], k [16 × 128], v [32 × 128] = découper(u, 2048, 2048, 4096)
+q = q / sqrt(Σ q² + 1e-6) ;  k = k / sqrt(Σ k² + 1e-6)          # norme L2 par tête, sans gain
+
+β = sigmoid(β)                             # [32]
+g = A · softplus(α + b)                    # [32], A < 0 donc g ≤ 0 et 0 < e^g ≤ 1
+
+pour chaque tête V j, avec la tête K  i = j mod 16 :            # ordre GGUF, voir le piège ci-dessous
+    S[j] = e^{g[j]} · S[j]                                      # 1. oubli
+    δ    = β[j] · ( v[j] − S[j]ᵀ · k[i] )                       # 2. erreur de lecture, sur l'état DÉJÀ oublié
+    S[j] = S[j] + k[i] ⊗ δ                                      # 3. écriture de rang 1
+    o[j] = S[j]ᵀ · q[i] / sqrt(128)                             # 4. lecture, APRÈS l'écriture
+
+o[j] = o[j] / sqrt(moyenne(o[j]²) + 1e-6) ⊙ γ_o ⊙ sigmoid(z[j])     # norme par tête, puis porte
+y    = W_out · aplatir(o)                  # [2048 × 4096]
+```
+- La porte de sortie est une **sigmoïde** (`output_gate_type` du `config.json`), et non un SiLU comme dans Qwen3.5.
+- z, β et α viennent directement de `x` : ils ne passent pas par la convolution.
+- llama.cpp stocke `S` transposé (`s_out[j·128 + i] = S[i][j]`) : les étapes 2 et 4 sont alors des produits scalaires sur des lignes contiguës.
+
+| Symbole | Tenseur GGUF (`blk.{i}.`) | Forme |
+|---|---|---|
+| W_qkvz | `attn_qkv_gate` | [12288 × 2048] : q 2048, k 2048, v 4096, z 4096 |
+| W_ba | `ssm_beta_alpha` | [64 × 2048] : β 0-31, α 32-63 |
+| K | `ssm_conv1d` | [8192 × 4] |
+| b, A | `ssm_dt.bias`, `ssm_a` | [32], [32] ; **`ssm_a` = −exp(A_log)**, déjà calculé |
+| γ_o | `ssm_norm` | [128], commun aux 32 têtes ; **pas** de 1 + w ici |
+| W_out | `ssm_out` | [2048 × 4096] |
+
+⚠️ **Piège : ordre des têtes V.** HF associe la tête V `j` à la tête K `j // 2` (ordre groupé). Le convertisseur réordonne les têtes V dans tous les tenseurs concernés (v, z, β, α, A, b, conv, colonnes de W_out) pour que ce soit `j mod 16` dans le GGUF. La sortie du bloc est la même. En revanche, comparer `v`, `S` ou `o` entre HF et llama.cpp demande la permutation `j_GGUF = 16·(j_HF mod 2) + j_HF // 2`.
+
+**Coût de l'état** (calcul maison) : `S` pèse 2 Mio par couche, soit 62,9 Mo pour les 30 couches, **lus et réécrits à chaque token**. Cela fait ~126 Mo de trafic par token, soit ~4 % de plus que les 3,27 Go de poids, qui ne les comptent pas. `C` est négligeable (~2,9 Mo au total).
+
+Sources : HF `:461-648` (bloc), `:385-449` (récurrence), `:104-120` (norme à porte), `:236-239` (L2) ; llama.cpp `:1212-1342` (bloc), `:686` (qkvz), `:719` (norme à porte), `src/models/models.h:14` (L2), `ggml/src/ggml-cpu/ops.cpp:11297` (récurrence) et `:10084` (conv). Permutation : `conversion/qwen.py:562-587` et `:688-742`.
+
+### MoE (40 couches)
+```
+p       = softmax( W_r · x )                        # [256], softmax sur les 256 experts, en fp32
+E       = indices des 8 plus grands p
+a[e]    = p[e] / Σ_{e' ∈ E} p[e']                   # renormalisés : somme = 1
+routés  = Σ_{e ∈ E} a[e] · D_e · ( SiLU(G_e · x) ⊙ (U_e · x) )
+partagé = sigmoid( w_s · x ) · D_s · ( SiLU(G_s · x) ⊙ (U_s · x) )
+y       = routés + partagé
+```
+
+| Symbole | Tenseur GGUF (`blk.{i}.`) | Forme |
+|---|---|---|
+| W_r | `ffn_gate_inp` | [256 × 2048], **F32** : le routage lui-même n'est pas quantifié |
+| G_e, U_e | `ffn_{gate,up}_exps` | [256 × 512 × 2048] |
+| D_e | `ffn_down_exps` | [256 × 2048 × 512] |
+| G_s, U_s, D_s | `ffn_{gate,up,down}_shexp` | [512 × 2048] ×2, [2048 × 512] |
+| w_s | `ffn_gate_inp_shexp` | [1 × 2048] |
+
+- La renormalisation (`norm_topk_prob`) n'est pas écrite dans le `config.json` : c'est la valeur par défaut de la classe (`configuration_qwen4_moe.py:164`, `True`).
+- Seul écart entre les deux codes : llama.cpp borne la somme à ≥ 6,1e-5 (`src/llama-graph.cpp:2563`). Sans effet ici, car la somme des 8 plus grands parmi 256 vaut au moins 8/256.
+- L'ordre d'addition des 8 experts diffère : par rang dans llama.cpp, par indice d'expert dans HF. L'écart est de l'ordre de l'arrondi, mais il compte pour l'identité au bit près (D-030) : notre moteur devra fixer un ordre.
+
+Sources : HF `:668-747` ; llama.cpp `:1344-1398` et `src/llama-graph.cpp:2409` (softmax `:2456`, top-k `:2522`, SwiGLU `:2680`, poids `:2791`).
+
+### Contrôle sur les fichiers réels
+Le 2026-12-25, de petits tenseurs F32 du GGUF ggml-org ont été comparés à ceux du checkpoint `Qwen/Qwen4-35B-A3B` (`c93e56b8`), par HTTP Range, sur les couches 0, 1 et 38 :
+- écart **nul** pour `hc_{attn,ffn}_norm` = 1 + w, `output_hc_norm` = 1 + w (tenseur unique, hors couches), `ssm_norm` = w (sans + 1), `ssm_dt.bias` et `ssm_conv1d` permutés, `ffn_gate_inp`, `ffn_gate_inp_shexp` ;
+- `ssm_a` = −exp(A_log) permuté : écart max 1,5e-5 (arrondi de `exp`). Sans la permutation, l'écart monte à 236, donc l'ordre des têtes est bien celui décrit.
+
+Non contrôlé de cette façon : les tenseurs quantifiés ou BF16 (projections, experts). Leur transformation est lue dans le code du convertisseur.
+
 ## Carte du code llama.cpp (sous-module)
 Sous-module `third_party/llama.cpp`, figé sur le tag **b13186** (`d3178706c44cca43ac5f4c37b60715f9aa254938`, 2026-12-10). Les numéros de ligne valent pour ce SHA.
 
@@ -188,7 +319,6 @@ Sous-module `third_party/llama.cpp`, figé sur le tag **b13186** (`d3178706c44cc
 
 ## Questions ouvertes (à résoudre en lisant le code)
 - Écart 3B / 3,8B actifs : qu'est-ce qui est compté ?
-- Formules exactes des hyper-connections (ordre portes / norme / mélange).
 - Indexer QSA : score exact, top-k par tête ou partagé, traitement du bloc incomplet, comportement en prefill.
 - PLE : hashing des n-grammes, rôle des « 128 split parts », dim réelle d'une ligne, précision recommandée.
 - MTP : quelles entrées (hidden state final ? quel flux ?), cache KV propre, partage de l'indexer (`index_share_for_mtp_iteration` côté vLLM).
@@ -197,6 +327,7 @@ Sous-module `third_party/llama.cpp`, figé sur le tag **b13186** (`d3178706c44cc
 ## Sources
 - https://huggingface.co/blog/qwen4
 - https://huggingface.co/Qwen/Qwen4-35B-A3B/blob/main/config.json
+- https://github.com/huggingface/transformers/blob/v5.27.1/src/transformers/models/qwen4_moe/modeling_qwen4_moe.py
 - https://unsloth.ai/docs/models/qwen4
 - https://huggingface.co/ggml-org/Qwen4-35B-A3B-GGUF
 - https://computingforgeeks.com/run-qwen4-35b-a3b-locally/
