@@ -14,8 +14,9 @@ pour l'instant : les résultats mesurés iront dans [`bench/RESULTS.md`](bench/R
 
 ## Principes
 
-- **Qualité** : à poids identiques (GGUF Q4_K_M), les logits doivent correspondre à ceux de llama.cpp
-  (top-1 identique sur ≥ 99,5 % des positions, KL moyenne < 1e-4).
+- **Qualité** : à poids identiques (GGUF Q4_K_M), les sorties doivent correspondre à celles de llama.cpp.
+  Avec les mêmes experts choisis : top-1 identique sur ≥ 99,5 % des positions et KL moyenne < 1e-4.
+  En choix libre : pas plus d'écart que llama.cpp n'en a avec lui-même, à 20 % près.
 - **Mesurer avant d'optimiser** : chaque optimisation est justifiée par un profil et benchée seule.
 - **Apprendre** : chaque feature s'accompagne d'un cours en français dans [`docs/cours/`](docs/cours/).
 
