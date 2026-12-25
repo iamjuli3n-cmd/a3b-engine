@@ -45,3 +45,6 @@ traces/
 
 # Journaux de bench (les résultats JSON, eux, sont versionnés)
 bench/raw/*.log
+
+# Corpus de code construit par tools/corpus.py (code d'autres projets)
+corpus/

@@ -37,6 +37,7 @@ Puis committer le sous-module et mettre à jour `docs/baseline-llamacpp.md` (§ 
 ```bash
 bash tools/setup_tower.sh llama     # dans build-llama/, vérifie que le binaire affiche le commit figé
 bash tools/setup_tower.sh model     # ~34 Go dans models/, tailles et sha256 vérifiés
+.venv/bin/python tools/corpus.py    # textes de bench dans corpus/, empreintes vérifiées
 ```
 
 ## 5. Relevé de la machine

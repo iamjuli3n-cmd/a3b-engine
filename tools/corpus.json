@@ -1,0 +1,45 @@
+{
+  "tokenizer": {
+    "url": "https://huggingface.co/Qwen/Qwen4-35B-A3B/resolve/c93e56b88723044caa5fb44d752795e41f7a0cc8/tiktoken.model",
+    "sha256": "0962a705e31bbe4a227efd28017240ad97378a5aeb16ea0fa0b818048dda7315"
+  },
+  "shares": {
+    "python": 35,
+    "rust": 35,
+    "cpp": 12.5,
+    "csharp": 12.5,
+    "c": 5
+  },
+  "parts": {
+    "calibration": {
+      "tokens": 700000,
+      "sources": [
+        {"lang": "python", "repo": "pallets/flask", "commit": "22d924701a6ae2e4cd01e9a15bbaf3946094af65", "version": "3.1.3", "license": "BSD-3-Clause"},
+        {"lang": "python", "repo": "encode/httpx", "commit": "c894c553dbbc6ecc25843d9ea8159a1e826f01d3", "version": "0.29.0", "license": "BSD-3-Clause"},
+        {"lang": "python", "repo": "pytest-dev/pytest", "commit": "ae1d0ff57b8bd4252da9ade7353523ac0ac73281", "version": "9.2.0", "license": "MIT"},
+        {"lang": "rust", "repo": "BurntSushi/ripgrep", "commit": "669cb4c755db20b26c3af3d923c042ae224c7496", "version": "16.0.0", "license": "Unlicense OR MIT"},
+        {"lang": "rust", "repo": "tokio-rs/axum", "commit": "c81a7c2663f7862143d325187f637b7a1ef2d2ef", "version": "axum-extra-v0.12.7", "license": "MIT"},
+        {"lang": "cpp", "repo": "fmtlib/fmt", "commit": "208219daff58f2a7438f6931cc2ddc358acf33ef", "version": "12.2.1", "license": "MIT"},
+        {"lang": "csharp", "repo": "JamesNK/Newtonsoft.Json", "commit": "4e13299d4b0ec96bd4df9954ef646bd2d1b5bf2a", "version": "13.0.4", "license": "MIT"},
+        {"lang": "c", "repo": "jqlang/jq", "commit": "34f7186b86743a083a589741b6cea95293524108", "version": "jq-1.8.2", "license": "MIT"}
+      ]
+    },
+    "evaluation": {
+      "tokens": 300000,
+      "sources": [
+        {"lang": "python", "repo": "psf/requests", "commit": "6e83187b8feb273ed4c6cdab5efd8d54901dfab3", "version": "v2.34.2", "license": "Apache-2.0"},
+        {"lang": "python", "repo": "pallets/click", "commit": "cf19179e8e2fd54c601378cec9e0d21bb12b6fb1", "version": "8.5.1", "license": "BSD-3-Clause"},
+        {"lang": "rust", "repo": "iamjuli3n-cmd/homelab", "commit": "ce7c412c6210e0536776a1ae6882cca8ac52bc49", "version": "v0.1.0", "license": "MIT", "first": true},
+        {"lang": "rust", "repo": "sharkdp/fd", "commit": "b2a287b3993768e0ec52f0852916917f23fb2a38", "version": "v10.5.2", "license": "MIT OR Apache-2.0"},
+        {"lang": "rust", "repo": "serde-rs/json", "commit": "fb0e0849a5f39efdf2847519d762fd130ec9f290", "version": "v1.0.157", "license": "MIT OR Apache-2.0"},
+        {"lang": "cpp", "repo": "google/leveldb", "commit": "99b3c03b3284f5886f9ef9a4ef703d57373e61be", "version": "1.23", "license": "BSD-3-Clause"},
+        {"lang": "csharp", "repo": "serilog/serilog", "commit": "6d9fc0b84e004418f2677b5961b9c8970349d0be", "version": "v4.4.0", "license": "Apache-2.0"},
+        {"lang": "c", "repo": "DaveGamble/cJSON", "commit": "c859b25da02955fef659d658b8f324b5cde87be3", "version": "v1.7.19", "license": "MIT"}
+      ]
+    }
+  },
+  "sha256": {
+    "calibration": "352f9b72a8eae0b227bbca9e8eaf92f7dc2f08118e0bbcdb0efb561e5601c34e",
+    "evaluation": "5a4631e20b3904b7dec6c6fe6ce397a6e723ee1e25f3bc8816e0fe6ebb6c43bc"
+  }
+}

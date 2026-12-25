@@ -87,9 +87,9 @@ Tous les experts partent en RAM (`-cmoe`), et la VRAM libre va au cache. Balayag
 3. **S** ∈ {0, 0.25, 0.5, 0.75, 1}, au meilleur M.
 4. `-ub` ∈ {512, 1024, 2048} et `-t` ∈ {5, 6, 12}, au meilleur couple (M, S).
 
-Mesure, pour chaque point du balayage (`eval.txt` : partie évaluation du corpus) :
+Mesure, pour chaque point du balayage (prompts : `corpus/evaluation-1.txt` et `-2.txt`, construits par `tools/corpus.py`) :
 ```bash
-python bench/bench_server.py --name "llama.cpp, cache <M>, part CPU <S>" --prompt eval.txt --depth 32768 \
+python bench/bench_server.py --name "llama.cpp, cache <M>, part CPU <S>" --prompt corpus/evaluation-1.txt --prompt corpus/evaluation-2.txt --depth 32768 \
     --out bench/raw/llama-<M>-<S>.json -- build-llama/bin/llama-server -m $M ... -lv 4
 ```
 Pour la ligne officielle : `--depth 32768 65536 --trace traces/<session>.jsonl`, avec `-c` ≥ 65 792. `-lv 4` donne le taux de succès réel du cache d'experts.
@@ -136,10 +136,10 @@ Après la mise à jour, `--moe-cache-fit` devient le point de départ du balayag
 
 ```bash
 # 1. Référence CPU
-build-llama/bin/llama-perplexity -m $M -f eval.txt -c 512 --chunks 32 \
+build-llama/bin/llama-perplexity -m $M -f corpus/evaluation.txt -c 512 --chunks 32 \
     --device none -ngl 0 --kl-divergence-base kld-cpu.bin
 # 2. CUDA, mêmes texte et découpage
-build-llama/bin/llama-perplexity -m $M -f eval.txt -c 512 --chunks 32 -ngl 99 -fa on \
+build-llama/bin/llama-perplexity -m $M -f corpus/evaluation.txt -c 512 --chunks 32 -ngl 99 -fa on \
     -cmoe --moe-cache-mib 8192 --load-mode none \
     --kl-divergence-base kld-cuda.bin
 # 3. Plancher, puis contrôle de notre moteur (qui écrira le même format)
