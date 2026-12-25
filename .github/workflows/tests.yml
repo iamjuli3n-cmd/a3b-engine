@@ -1,0 +1,50 @@
+# Compile la partie sans CUDA et lance tous les tests, sous Linux et sous Windows.
+# Rien ici ne mesure de vitesse : les benchs ne valent que sur la tour.
+name: tests
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: tests-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  tests:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: Linux, os: ubuntu-24.04, flags: "" }
+          # s'arrête au premier accès mémoire interdit ou calcul indéfini
+          - { name: Linux contrôlé, os: ubuntu-24.04, flags: "-fsanitize=address,undefined -fno-sanitize-recover=all -g" }
+          - { name: Windows, os: windows-2022, flags: "" }
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: true # le paquet Python gguf vient de llama.cpp
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: tools/requirements.txt
+      - run: pip install -r tools/requirements.txt
+      - name: Compiler
+        env:
+          CXXFLAGS: ${{ matrix.flags }}
+        run: cmake -S . -B build -DA3B_CUDA=OFF && cmake --build build --config Release --parallel
+      - name: Tester
+        run: |
+          export A3B_INSPECT=$(find "$PWD/build" -name a3b-inspect -o -name a3b-inspect.exe | head -1)
+          python -m pytest tools bench engine -q -ra

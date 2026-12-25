@@ -1,0 +1,16 @@
+add_library(a3b STATIC gguf.cpp mapped_file.cpp model.cpp)
+target_include_directories(a3b PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
+if(WIN32)
+    target_compile_definitions(a3b PUBLIC NOMINMAX WIN32_LEAN_AND_MEAN)
+endif()
+
+add_executable(a3b-inspect inspect.cpp)
+target_link_libraries(a3b-inspect PRIVATE a3b)
+
+foreach(target a3b a3b-inspect)
+    if(MSVC)
+        target_compile_options(${target} PRIVATE /W4 /WX /utf-8 /permissive-)
+    else()
+        target_compile_options(${target} PRIVATE -Wall -Wextra -Werror)
+    endif()
+endforeach()
