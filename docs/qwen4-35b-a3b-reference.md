@@ -1,6 +1,6 @@
 # Qwen4-35B-A3B — fiche de référence vérifiée
 
-Dernière vérification : 2026-12-09 (faite depuis claude.ai) ; nom d'arch et carte du code vérifiés le 2026-12-11 dans le sous-module ; formules des blocs HC, DeltaNet, QSA et MoE vérifiées le 2026-12-25. Toute info susceptible d'avoir changé (flags, PR, perfs, fichiers) doit être revérifiée avant usage. Mettre à jour la date et la source à chaque modification.
+Dernière vérification : 2026-12-09 (faite depuis claude.ai) ; nom d'arch et carte du code vérifiés le 2026-12-11 dans le sous-module ; formules des blocs HC, DeltaNet, QSA, MoE et PLE vérifiées le 2026-12-25. Toute info susceptible d'avoir changé (flags, PR, perfs, fichiers) doit être revérifiée avant usage. Mettre à jour la date et la source à chaque modification.
 
 ## Sortie
 - Open weights publiés le 3-4 déc. 2026 (Qwen/Qwen4-35B-A3B + Qwen/Qwen4-35B-A3B-FP8), Apache-2.0.
@@ -167,7 +167,7 @@ Ordre des formes : ggml (`ne0` = dimension contiguë en premier). « DeltaNet (3
 | `blk.{i}.nextn.hc_head_up.weight` | 40 | [256, 8192] Q4_0 | 1.1 Mio |
 | `blk.{i}.nextn.hnorm.weight` | 40 | [8192] F32 | 0.0 Mio |
 
-## Blocs : formules exactes (hyper-connections, DeltaNet, QSA, MoE)
+## Blocs : formules exactes (hyper-connections, DeltaNet, QSA, MoE, PLE)
 Vérifié le 2026-12-25 dans deux implémentations indépendantes, qui concordent :
 - **HF** : `modeling_qwen4_moe.py` de transformers **v5.27.1** (`7c10499824af65dad91c0f7e0122ab6282d5994c`), dossier `src/transformers/models/qwen4_moe/`. C'est la classe du `config.json` officiel (`model_type: qwen4_moe`). Ne pas confondre avec les dossiers voisins `qwen4` et `qwen4_exp`, prévus pour d'autres `model_type`.
 - **llama.cpp** : sous-module b13186 (`d3178706`). Sauf mention contraire, les lignes sont celles de `src/models/qwen4exp.cpp`.
@@ -180,7 +180,7 @@ R [T × 4 × 2048]                         # résidu à 4 flux
 R = répéter(embedding(token), 4 fois)    # avant la couche 0 : 4 copies identiques
 
 pour chaque couche l = 0..39 :
-    si l == 1 :  R = R + PLE(R, n-grammes)           # détails : ticket #4
+    si l == 1 :  R = R + PLE(R, n-grammes)           # voir « PLE / n-grammes »
     x, w = HC_mix(R ; hc_attn_*)                     # x [T × 2048], w [T × 4]
     y    = DeltaNet(x)  ou  QSA(x) si l % 4 == 3
     R    = HC_combine(R, y, w)
@@ -350,10 +350,85 @@ y       = routés + partagé
 
 Sources : HF `:668-747` ; llama.cpp `:1344-1398` et `src/llama-graph.cpp:2409` (softmax `:2456`, top-k `:2522`, SwiGLU `:2680`, poids `:2791`).
 
+### PLE / n-grammes (couche d'indice 1 seulement)
+Une table de 160 003 584 lignes × 128 (20,5 B de paramètres). Chaque token y lit 16 lignes, choisies par un hachage des 3 derniers tokens. Le résultat est ajouté au résidu **avant** le premier mélange HC de la couche.
+
+**Réponses aux questions ouvertes**
+
+| Question | Réponse |
+|---|---|
+| Hachage | Multiplication de chaque token par une constante impaire, XOR, puis modulo un nombre premier par tête (formule ci-dessous). |
+| « 128 split parts » | **Stockage seulement** : le checkpoint HF découpe la table en 128 fichiers logiques de 1 250 028 lignes, recollés dans l'ordre au chargement. Aucun rôle dans le calcul, et aucun lien avec la dimension 128. |
+| Dimension d'une ligne | **128**. Les 16 lignes concaténées font 2 048 (`ple_embed_dim`). |
+| Précision recommandée | Aucune recommandation officielle trouvée (recherche par mots-clés dans la fiche du modèle et le blog HF, le 2026-12-25). Seules mesures publiées : Unsloth, ci-dessous. |
+
+**Les 16 lignes lues par le token de rang t**
+```
+EOS = 248044
+c0 = tok[t]
+c1 = tok[t-1]                      ou EOS si t-1 n'existe pas
+c2 = EOS si c1 == EOS, sinon tok[t-2]   ou EOS si t-2 n'existe pas
+
+m2 = (c0 · M[0]) xor (c1 · M[1])           # bigramme,  entiers 64 bits
+m3 = m2 xor (c2 · M[2])                    # trigramme
+ligne[h] = (m2 si h < 8, sinon m3) mod P[h] + D[h]        h = 0..15
+```
+- `M` = 23703573157769, 20109073645365, 8052911324071 (`ple.layer_multipliers`). Les produits restent sous 2^63.
+- `P` = les 16 premiers nombres premiers ≥ 10 000 000 (`ple.head_vocab_sizes`), `D` = leur somme cumulée (`ple.head_offsets`).
+- Un EOS **avant** le token coupe l'historique. Si le token courant est lui-même un EOS, son historique est gardé.
+- ⚠️ Cet EOS est **248044**, pas le 248046 que le tokenizer du GGUF déclare comme eos. Un token 248046 est donc haché comme les autres et ne coupe rien.
+- Adresse dans le GGUF : début du tenseur + 72 × ligne (IQ4_NL : 4 blocs de 18 octets par ligne).
+
+**Le bloc**
+```
+État : 2 derniers tokens ; F [9 × 8192] (9 dernières entrées de la conv), nul au départ
+
+e = concaténer(table[ligne[0]], …, table[ligne[15]])          # [2048]
+k = norme_par_flux(W_pk · e) ⊙ γ_pk                           # [4 × 2048]
+v = W_pv · e                                                  # [2048], commun aux 4 flux
+q = norme_par_flux(R) ⊙ γ_pq                                  # [4 × 2048]
+
+pour chaque flux s :
+    a    = Σ (k[s] ⊙ q[s]) / √2048                            # un scalaire
+    a    = sigmoid( signe(a) · √max(|a|, 1e-6) )
+    G[s] = a · v
+f = aplatir( norme_par_flux(G) ⊙ γ_pc )                       # [8192]
+C[c] = SiLU( K[c,0]·f_{t-9}[c] + K[c,1]·f_{t-6}[c] + K[c,2]·f_{t-3}[c] + K[c,3]·f_t[c] )
+R    = R + G + C                                              # C remis en forme [4 × 2048]
+```
+La convolution est causale, par canal, et **dilatée de 3** (la taille du n-gramme) : elle regarde les tokens t, t-3, t-6 et t-9.
+
+| Symbole | Tenseur GGUF | Forme |
+|---|---|---|
+| table | `per_layer_token_embd` | [160 003 584 × 128], IQ4_NL |
+| W_pk, W_pv | `blk.1.ple_key`, `blk.1.ple_value` | [8192 × 2048], [2048 × 2048] |
+| γ_pk, γ_pq, γ_pc | `blk.1.ple_norm_{key,query,conv}` | [4 × 2048] (stocké [8192]), déjà sous la forme 1 + w |
+| K | `blk.1.ple_conv1d` | [8192 × 4] |
+
+**Précision de la table : mesures d'Unsloth** (non reproduites, sur leur UD-Q4_K_XL, pas sur notre fichier)
+
+| Type | Taille | Erreur RMS relative | KLD moyenne |
+|---|---|---|---|
+| BF16 | 40,96 Go | 0 | 0,0352 |
+| Q8_0 | 21,76 Go | 0,0053 | 0,0352 |
+| Q5_1 | 15,36 Go | 0,0377 | 0,0358 |
+| **IQ4_NL** (notre fichier) | 11,52 Go | 0,0758 | 0,0375 |
+
+Une table Q8_0 baisserait donc la KLD d'environ 6 % pour 10 Go de disque en plus, à nombre de lectures égal. On garde l'IQ4_NL en v1 (D-007) : c'est un autre fichier de poids, donc un accord explicite est nécessaire (Règle n°2).
+
+**Conséquences pour notre moteur**
+1. Les 16 adresses ne dépendent que des tokens : elles sont connues dès que le token est choisi, et aussi pour les tokens **proposés** par le spéculatif. La lecture anticipée (D-017) peut donc partir avant la vérification.
+2. Les lignes sont dispersées par le hachage : 1,2 Ko utiles, mais en général **16 pages de 4 Ko** différentes, soit ~64 Ko lus sur le disque si rien n'est en cache (calcul). C'est la latence de 16 lectures aléatoires qui compte, pas le volume.
+3. Après le rejet de j tokens spéculatifs, il faut revenir de j lignes dans `F` : garder 9 + j lignes. `F` pèse 295 Ko en fp32.
+4. Le MTP ne lit pas la table (`conversion/qwen4exp.py`, `set_gguf_parameters`).
+
+Sources : HF `:750-908` (constantes et hachage), `:912-991` (bloc), `:1550-1553` (ajout au résidu), `configuration_qwen4_moe.py:63-65` et `conversion_mapping.py:2617-2619` (128 parts) ; llama.cpp `:1428-1499` (hachage), `:1536-1557` (lecture), `:1559-1643` (bloc), `src/llama-impl.cpp:22` (lecture anticipée) ; [Unsloth](https://unsloth.ai/docs/models/qwen4), « Engram Table Swaps », lu le 2026-12-25.
+
 ### Contrôles effectués
 **Exécution** (2026-12-25) : une version naïve de ces pseudo-codes a été comparée au code HF (v5.27.1, PyTorch CPU, fp32), avec des poids aléatoires et les vraies dimensions, sauf 32 experts au lieu de 256 et un budget QSA réduit à 64 tokens.
 - Écart relatif maximal ≤ 9e-7 pour HC, DeltaNet (70 tokens, têtes dans l'ordre GGUF), MoE et QSA (hors égalités).
 - QSA : 3 tirages de 203 tokens. Sélection identique à HF, sauf sur 3 tokens au total, tous des égalités à 0 au seuil du top-k. HF diffère de lui-même (prefill contre token par token) sur ces mêmes 3 tokens.
+- PLE : constantes recalculées depuis la configuration (`seed` 1234) égales à celles du GGUF ; 16 lignes identiques à HF sur 4 000 tokens aléatoires, dont 589 EOS ; bloc à 4e-7 près (table réduite).
 - Ce contrôle porte sur les formules. Il ne compare pas à llama.cpp ni aux vrais poids : ce sera M1.5.
 
 **Fichiers réels**
@@ -364,7 +439,9 @@ Le 2026-12-25, de petits tenseurs F32 du GGUF ggml-org ont été comparés à ce
 
 Même contrôle pour QSA sur les couches 3 et 39 : écart nul pour `indexer.{q,k}_proj` (BF16, lignes 0-511 et 512-639 de `index_qk_proj`), `indexer.{q,k}_norm` et `attn_{q,k}_norm` = 1 + w.
 
-Non contrôlé de cette façon : les tenseurs quantifiés et les autres tenseurs BF16 (projections, experts). Leur transformation est lue dans le code du convertisseur.
+Table PLE : 8 lignes du GGUF, prises dans plusieurs têtes et aux limites des 128 parts, comparées à la même ligne du checkpoint : cosinus de 0,997 à chaque fois, contre 0,2 au plus avec une ligne voisine. L'ordre des lignes est donc le bon, et l'écart est celui de l'IQ4_NL. `ple_norm_*` = 1 + w et `ple_conv1d` : écart nul.
+
+Non contrôlé de cette façon : les autres tenseurs quantifiés et les autres tenseurs BF16 (projections, experts). Leur transformation est lue dans le code du convertisseur.
 
 ## Carte du code llama.cpp (sous-module)
 Sous-module `third_party/llama.cpp`, figé sur le tag **b13186** (`d3178706c44cca43ac5f4c37b60715f9aa254938`, 2026-12-10). Les numéros de ligne valent pour ce SHA.
@@ -387,7 +464,6 @@ Sous-module `third_party/llama.cpp`, figé sur le tag **b13186** (`d3178706c44cc
 
 ## Questions ouvertes (à résoudre en lisant le code)
 - Écart 3B / 3,8B actifs : qu'est-ce qui est compté ?
-- PLE : hashing des n-grammes, rôle des « 128 split parts », dim réelle d'une ligne, précision recommandée.
 - MTP : quelles entrées (hidden state final ? quel flux ?), cache KV propre, partage de l'indexer (`index_share_for_mtp_iteration` côté vLLM).
 - Noms exacts des tenseurs dans le GGUF `qwen4exp` (enum dans `src/llama-arch.h`, chargement dans `src/models/qwen4exp.cpp:176`).
 
