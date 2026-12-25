@@ -107,6 +107,16 @@ def _read_string(s: RangeSource) -> str:
     return s.read(n).decode("utf-8", errors="replace")
 
 
+def _read_typed(s: RangeSource, vtype: int) -> tuple[str, object]:
+    """(nom du type, valeur) ; pour un tableau, le nom contient aussi le type des éléments."""
+    name = GGUFValueType(vtype).name
+    if name == "ARRAY":
+        (etype,), pos = s.unpack("I"), s.pos - 4
+        s.pos = pos  # on relit depuis le début du tableau : ces 4 octets sont encore dans le tampon
+        name += ":" + GGUFValueType(etype).name
+    return name, _read_value(s, vtype)
+
+
 def _read_value(s: RangeSource, vtype: int):
     vtype = GGUFValueType(vtype)
     if vtype in _SCALARS:
@@ -142,6 +152,7 @@ class Header:
     downloaded: int
     metadata: dict = field(default_factory=dict)
     tensors: list[Tensor] = field(default_factory=list)
+    kv_types: dict = field(default_factory=dict)  # clé -> "UINT32", ou "ARRAY:UINT32" pour un tableau
 
     @property
     def data_end(self) -> int:
@@ -167,11 +178,11 @@ def read_header(src: str) -> Header:
     (version,) = s.unpack("I")
     n_tensors, n_kv = s.unpack("QQ")
 
-    meta: dict = OrderedDict()
+    meta, kv_types = OrderedDict(), OrderedDict()
     for _ in range(n_kv):
         key = _read_string(s)
         (vtype,) = s.unpack("I")
-        meta[key] = _read_value(s, vtype)
+        kv_types[key], meta[key] = _read_typed(s, vtype)
 
     tensors = []
     for _ in range(n_tensors):
@@ -185,7 +196,7 @@ def read_header(src: str) -> Header:
 
     align = int(meta.get("general.alignment", DEFAULT_ALIGNMENT))
     data_start = (s.pos + align - 1) // align * align
-    return Header(src, version, s.size, data_start, s.downloaded, meta, tensors)
+    return Header(src, version, s.size, data_start, s.downloaded, meta, tensors, kv_types)
 
 
 # --------------------------------------------------------------------------- sortie
@@ -251,11 +262,33 @@ def tensor_table_md(headers: list[Header]) -> str:
     return "\n".join(rows)
 
 
+def structure(headers: list[Header]) -> dict:
+    """Ce qui définit le modèle, sans les poids ni le vocabulaire : hyperparamètres typés et tenseurs par motif."""
+    kv, tensors = OrderedDict(), OrderedDict()
+    for h in headers:
+        arch = h.metadata.get("general.architecture", "")
+        for k, v in h.metadata.items():
+            if k == "general.architecture" or (arch and k.startswith(arch + ".")):
+                kv[k] = {"type": h.kv_types[k], "value": v}
+        for t in h.tensors:
+            m = re.match(r"blk\.(\d+)\.(.+)", t.name)
+            key = f"blk.{{i}}.{m.group(2)}" if m else t.name
+            g = tensors.setdefault(key, {"shape": t.shape, "type": t.type, "layers": []})
+            if (g["shape"], g["type"]) != (t.shape, t.type):
+                raise ValueError(f"{t.name} : forme ou type différents selon la couche")
+            if m:
+                g["layers"].append(int(m.group(1)))
+    for g in tensors.values():
+        g["layers"].sort()
+    return {"metadata": kv, "tensors": dict(sorted(tensors.items()))}
+
+
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("src", nargs="+", help="URL(s) HTTP ou chemin(s) local(aux) de GGUF")
     ap.add_argument("--md", action="store_true", help="affiche la table des tenseurs en Markdown")
     ap.add_argument("--json", metavar="FICHIER", help="écrit métadonnées + tenseurs en JSON (sans les gros tableaux)")
+    ap.add_argument("--structure", metavar="FICHIER", help="écrit les hyperparamètres typés et les tenseurs par motif")
     a = ap.parse_args(argv)
     sys.stdout.reconfigure(encoding="utf-8")  # console Windows en cp1252 : les tokens contiennent de l'Unicode
 
@@ -281,6 +314,10 @@ def main(argv=None) -> int:
         } for h in headers]
         with open(a.json, "w", encoding="utf-8") as f:
             json.dump(out, f, indent=1, ensure_ascii=False)
+    if a.structure:
+        with open(a.structure, "w", encoding="utf-8", newline="\n") as f:
+            text = json.dumps(structure(headers), indent=1, ensure_ascii=False)
+            f.write(re.sub(r"\[[^\[\]{}]*\]", lambda m: " ".join(m.group(0).split()), text) + "\n")  # tableaux sur une ligne
     return 0 if ok else 1
 
 

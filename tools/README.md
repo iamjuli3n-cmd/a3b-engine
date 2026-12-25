@@ -22,6 +22,7 @@ Le paquet `gguf` vient du sous-module `third_party/llama.cpp/gguf-py` (même SHA
 | `ngram_lookup.py traces/…` | Tokens par passe qu'un spéculatif par n-gram accepterait sur des traces Claude Code. Résultats : `docs/PROFILING.md` | #18 |
 | `corpus.py` | Construit le corpus de code (calibration 700K tokens, évaluation 300K) à partir des projets figés dans `corpus.json` | #17 |
 | `machine.py [--check]` | Relevé de la machine sans donnée personnelle (M0.2) ; `--check` : conditions qui faussent un bench | #16 |
-| `gguf_header.py <url-ou-chemin>… [--md] [--json f]` | Lit métadonnées et table des tenseurs d'un GGUF par requêtes HTTP Range (quelques Mo au lieu de 33 Go) et vérifie la cohérence des tailles | #6 |
+| `mini_model.py models/mini [--quantize llama-quantize]` | Fabrique un Qwen4 miniature à poids aléatoires (21 Mo aux types du vrai fichier, 124 Mo en F32), et son MTP. Sert à tester la référence, le chargeur, les kernels et les outils sans les vrais poids. La structure vient de `model/*.json` | #19 |
+| `gguf_header.py <url-ou-chemin>… [--md] [--json f] [--structure f]` | Lit métadonnées et table des tenseurs d'un GGUF par requêtes HTTP Range (quelques Mo au lieu de 33 Go) et vérifie la cohérence des tailles | #6 |
 | `trace_proxy.py [--port 8787]` | Proxy local entre Claude Code et l'API : transmet tout à l'identique et enregistre chaque échange dans `traces/*.jsonl` (corps brut, réponse SSE horodatée). Les en-têtes d'authentification ne sont **jamais** écrits. `traces/` est ignoré par git. | #8 |
 | `trace_replay.py trace.jsonl [--list] [--index N] [--target URL]` | Rejoue des requêtes d'une trace, corps identique à l'octet près, et mesure le temps jusqu'au premier octet et jusqu'au premier token (TTFT). | #8, #15 |

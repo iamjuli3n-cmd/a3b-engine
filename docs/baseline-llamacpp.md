@@ -147,6 +147,7 @@ python tools/noise_floor.py measure kld-cpu.bin kld-cuda.bin --out plancher-512.
 python tools/noise_floor.py check   kld-cpu.bin moteur.bin   --floor plancher-512.json
 ```
 - **Outil vérifié** le 2026-12-25 contre b13708, sur un modèle jouet (stories15M MoE, CPU contre CUDA) : mêmes KLD moyenne (0,002298), maximum (0,019129) et top-1 (94,455 %) que `--kl-divergence`. Écart de 0,15 % sur le 99e centile, à cause du stockage 16 bits des deux côtés.
+- **Procédure répétée** le 2026-12-25 sur le Qwen4 miniature (#19, poids aléatoires, portable, b13708) : le plancher ci-dessus, `bench_server.py` avec cache d'experts, puis avec `draft-mtp`, vont au bout. Les chiffres obtenus ne disent rien du vrai modèle.
 - L'étape 2 écrit un second fichier au lieu d'utiliser `--kl-divergence`, qui n'affiche que des moyennes. Pour vérifier notre outil, relancer une fois l'étape 2 avec `--kl-divergence-base kld-cpu.bin --kl-divergence` : les KLD et le top-1 doivent concorder.
 - Le cache GPU est nécessaire à l'étape 2 : avec `-cmoe` seul, les experts seraient calculés par le CPU des deux côtés, et le bruit serait sous-estimé.
 - Flags propres à cette mesure (`common/arg.cpp`) : `--kl-divergence-base` `:2508`, `--kl-divergence` `:2501`, `--chunks` `:1740`, `--device` `:2725`.

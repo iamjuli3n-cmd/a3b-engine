@@ -1,0 +1,286 @@
+{
+ "metadata": {
+  "general.architecture": {
+   "type": "STRING",
+   "value": "qwen4exp"
+  },
+  "qwen4exp.block_count": {
+   "type": "UINT32",
+   "value": 41
+  },
+  "qwen4exp.context_length": {
+   "type": "UINT32",
+   "value": 1048576
+  },
+  "qwen4exp.embedding_length": {
+   "type": "UINT32",
+   "value": 2048
+  },
+  "qwen4exp.attention.head_count": {
+   "type": "UINT32",
+   "value": 16
+  },
+  "qwen4exp.attention.head_count_kv": {
+   "type": "UINT32",
+   "value": 2
+  },
+  "qwen4exp.rope.dimension_sections": {
+   "type": "ARRAY:INT32",
+   "value": [ 11, 11, 10, 0 ]
+  },
+  "qwen4exp.rope.freq_base": {
+   "type": "FLOAT32",
+   "value": 10000000.0
+  },
+  "qwen4exp.attention.layer_norm_rms_epsilon": {
+   "type": "FLOAT32",
+   "value": 9.999999974752427e-07
+  },
+  "qwen4exp.expert_count": {
+   "type": "UINT32",
+   "value": 256
+  },
+  "qwen4exp.expert_used_count": {
+   "type": "UINT32",
+   "value": 8
+  },
+  "qwen4exp.attention.key_length": {
+   "type": "UINT32",
+   "value": 256
+  },
+  "qwen4exp.attention.value_length": {
+   "type": "UINT32",
+   "value": 256
+  },
+  "qwen4exp.expert_feed_forward_length": {
+   "type": "UINT32",
+   "value": 512
+  },
+  "qwen4exp.expert_shared_feed_forward_length": {
+   "type": "UINT32",
+   "value": 512
+  },
+  "qwen4exp.nextn_predict_layers": {
+   "type": "UINT32",
+   "value": 1
+  },
+  "qwen4exp.ssm.conv_kernel": {
+   "type": "UINT32",
+   "value": 4
+  },
+  "qwen4exp.ssm.state_size": {
+   "type": "UINT32",
+   "value": 128
+  },
+  "qwen4exp.ssm.group_count": {
+   "type": "UINT32",
+   "value": 16
+  },
+  "qwen4exp.ssm.time_step_rank": {
+   "type": "UINT32",
+   "value": 32
+  },
+  "qwen4exp.ssm.inner_size": {
+   "type": "UINT32",
+   "value": 4096
+  },
+  "qwen4exp.attention.recurrent_layers": {
+   "type": "ARRAY:BOOL",
+   "value": [ true, true, true, false, true, true, true, false, true, true, true, false, true, true, true, false, true, true, true, false, true, true, true, false, true, true, true, false, true, true, true, false, true, true, true, false, true, true, true, false, false ]
+  },
+  "qwen4exp.full_attention_interval": {
+   "type": "UINT32",
+   "value": 4
+  },
+  "qwen4exp.rope.dimension_count": {
+   "type": "UINT32",
+   "value": 64
+  },
+  "qwen4exp.hyper_connection.count": {
+   "type": "UINT32",
+   "value": 4
+  },
+  "qwen4exp.hyper_connection.low_rank": {
+   "type": "UINT32",
+   "value": 256
+  },
+  "qwen4exp.attention.indexer.head_count": {
+   "type": "UINT32",
+   "value": 4
+  },
+  "qwen4exp.attention.indexer.key_length": {
+   "type": "UINT32",
+   "value": 128
+  },
+  "qwen4exp.attention.indexer.top_k": {
+   "type": "UINT32",
+   "value": 2048
+  },
+  "qwen4exp.attention.compress_ratios": {
+   "type": "ARRAY:INT32",
+   "value": [ 0, 0, 0, 4, 0, 0, 0, 4, 0, 0, 0, 4, 0, 0, 0, 4, 0, 0, 0, 4, 0, 0, 0, 4, 0, 0, 0, 4, 0, 0, 0, 4, 0, 0, 0, 4, 0, 0, 0, 4, 4 ]
+  }
+ },
+ "tensors": {
+  "blk.{i}.attn_k.weight": {
+   "shape": [ 2048, 512 ],
+   "type": "Q8_0",
+   "layers": [ 40 ]
+  },
+  "blk.{i}.attn_k_norm.weight": {
+   "shape": [ 256 ],
+   "type": "F32",
+   "layers": [ 40 ]
+  },
+  "blk.{i}.attn_output.weight": {
+   "shape": [ 4096, 2048 ],
+   "type": "Q8_0",
+   "layers": [ 40 ]
+  },
+  "blk.{i}.attn_q.weight": {
+   "shape": [ 2048, 8192 ],
+   "type": "Q8_0",
+   "layers": [ 40 ]
+  },
+  "blk.{i}.attn_q_norm.weight": {
+   "shape": [ 256 ],
+   "type": "F32",
+   "layers": [ 40 ]
+  },
+  "blk.{i}.attn_v.weight": {
+   "shape": [ 2048, 512 ],
+   "type": "Q8_0",
+   "layers": [ 40 ]
+  },
+  "blk.{i}.ffn_down_exps.weight": {
+   "shape": [ 512, 2048, 256 ],
+   "type": "Q4_0",
+   "layers": [ 40 ]
+  },
+  "blk.{i}.ffn_down_shexp.weight": {
+   "shape": [ 512, 2048 ],
+   "type": "Q8_0",
+   "layers": [ 40 ]
+  },
+  "blk.{i}.ffn_gate_exps.weight": {
+   "shape": [ 2048, 512, 256 ],
+   "type": "Q4_0",
+   "layers": [ 40 ]
+  },
+  "blk.{i}.ffn_gate_inp.weight": {
+   "shape": [ 2048, 256 ],
+   "type": "F32",
+   "layers": [ 40 ]
+  },
+  "blk.{i}.ffn_gate_inp_shexp.weight": {
+   "shape": [ 2048 ],
+   "type": "F32",
+   "layers": [ 40 ]
+  },
+  "blk.{i}.ffn_gate_shexp.weight": {
+   "shape": [ 2048, 512 ],
+   "type": "Q8_0",
+   "layers": [ 40 ]
+  },
+  "blk.{i}.ffn_up_exps.weight": {
+   "shape": [ 2048, 512, 256 ],
+   "type": "Q4_0",
+   "layers": [ 40 ]
+  },
+  "blk.{i}.ffn_up_shexp.weight": {
+   "shape": [ 2048, 512 ],
+   "type": "Q8_0",
+   "layers": [ 40 ]
+  },
+  "blk.{i}.hc_attn_down_inject.weight": {
+   "shape": [ 8192, 260 ],
+   "type": "Q8_0",
+   "layers": [ 40 ]
+  },
+  "blk.{i}.hc_attn_norm.weight": {
+   "shape": [ 8192 ],
+   "type": "F32",
+   "layers": [ 40 ]
+  },
+  "blk.{i}.hc_attn_up.weight": {
+   "shape": [ 256, 8192 ],
+   "type": "Q8_0",
+   "layers": [ 40 ]
+  },
+  "blk.{i}.hc_ffn_down_inject.weight": {
+   "shape": [ 8192, 260 ],
+   "type": "Q4_0",
+   "layers": [ 40 ]
+  },
+  "blk.{i}.hc_ffn_norm.weight": {
+   "shape": [ 8192 ],
+   "type": "F32",
+   "layers": [ 40 ]
+  },
+  "blk.{i}.hc_ffn_up.weight": {
+   "shape": [ 256, 8192 ],
+   "type": "Q4_0",
+   "layers": [ 40 ]
+  },
+  "blk.{i}.indexer.k_norm.weight": {
+   "shape": [ 128 ],
+   "type": "F32",
+   "layers": [ 40 ]
+  },
+  "blk.{i}.indexer.k_proj.weight": {
+   "shape": [ 2048, 128 ],
+   "type": "BF16",
+   "layers": [ 40 ]
+  },
+  "blk.{i}.indexer.q_norm.weight": {
+   "shape": [ 128 ],
+   "type": "F32",
+   "layers": [ 40 ]
+  },
+  "blk.{i}.indexer.q_proj.weight": {
+   "shape": [ 2048, 512 ],
+   "type": "BF16",
+   "layers": [ 40 ]
+  },
+  "blk.{i}.nextn.eh_proj.weight": {
+   "shape": [ 4096, 2048 ],
+   "type": "Q4_0",
+   "layers": [ 40 ]
+  },
+  "blk.{i}.nextn.enorm.weight": {
+   "shape": [ 2048 ],
+   "type": "F32",
+   "layers": [ 40 ]
+  },
+  "blk.{i}.nextn.hc_head_down.weight": {
+   "shape": [ 8192, 256 ],
+   "type": "Q4_0",
+   "layers": [ 40 ]
+  },
+  "blk.{i}.nextn.hc_head_norm.weight": {
+   "shape": [ 8192 ],
+   "type": "F32",
+   "layers": [ 40 ]
+  },
+  "blk.{i}.nextn.hc_head_up.weight": {
+   "shape": [ 256, 8192 ],
+   "type": "Q4_0",
+   "layers": [ 40 ]
+  },
+  "blk.{i}.nextn.hnorm.weight": {
+   "shape": [ 8192 ],
+   "type": "F32",
+   "layers": [ 40 ]
+  },
+  "output.weight": {
+   "shape": [ 2048, 248320 ],
+   "type": "Q4_0",
+   "layers": []
+  },
+  "token_embd.weight": {
+   "shape": [ 2048, 248320 ],
+   "type": "Q4_0",
+   "layers": []
+  }
+ }
+}
