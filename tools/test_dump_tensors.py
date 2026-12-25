@@ -22,6 +22,7 @@ def run(tmp_path_factory):
     mm.write_gguf(root / "m.gguf", mm.load_structure(mm.CORE), mm.MINI["block_count"], seed=0, as_f32=True)
     tokens = np.random.default_rng(0).integers(0, 268, T)
     (root / "tokens.txt").write_text(" ".join(map(str, tokens)))
+    mm.write_gguf(root / "mtp.gguf", mm.load_structure(mm.MTP), mm.MINI["block_count"], seed=0, as_f32=True)
 
     def go(name, *args):
         r = subprocess.run([EXE, root / "m.gguf", root / "tokens.txt", root / name, *args], capture_output=True, encoding="utf-8")
@@ -62,6 +63,22 @@ def test_decode_un_par_un(run):
     shapes = [np.load(out / f"p{i:03d}/l_last-0.0.npy").reshape(-1, 4, 256).shape[0] for i in range(4)]
     assert shapes == [T - 3, 1, 1, 1]
     np.testing.assert_allclose(np.load(out / "logits.npy"), np.load(full / "logits.npy"), atol=1e-3)
+
+
+def test_mtp(run):
+    go, full, _ = run
+    r, out = go("mtp", "--mtp", str(full.parent / "mtp.gguf"), "--match", "^(l_last|h_nextn|mtp_hnorm)-")
+    assert r.returncode == 0, r.stderr
+    last = mm.MINI["block_count"] - 1
+    h = np.load(out / "h.npy")
+    np.testing.assert_array_equal(h, np.load(out / f"p000/l_last-{last}.0.npy").reshape(T, -1))
+    np.testing.assert_array_equal(np.load(out / "logits.npy"), np.load(full / "logits.npy"))  # le modèle n'est pas perturbé
+    a = np.load(out / f"m000/mtp_hnorm-{last + 1}.0.npy").reshape(T, -1)
+    assert not a[0].any() and a[1:].any(axis=1).all()  # décalé d'un rang : rien avant le premier token
+    logits = np.load(out / "mtp_logits.npy")
+    assert logits.shape == (T + 1, mm.N_VOCAB)
+    assert np.load(out / "mtp_token.npy")[0] == logits[T - 1].argmax()
+    assert (out / "m001").is_dir()
 
 
 @pytest.mark.parametrize("args", [["--inconnu"], ["--decode", "1000"], ["--match"]])

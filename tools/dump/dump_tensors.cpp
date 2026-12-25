@@ -13,10 +13,14 @@
 //   --threads N    (défaut : 4)
 //   --cache-f32    cache K/V et clés de l'indexer en fp32, au lieu du fp16 par défaut : sépare l'arrondi du
 //                  cache d'une vraie erreur de formule. Ce n'est plus le réglage normal de llama.cpp.
+//   --mtp FICHIER  fait ensuite tourner cette tête MTP : sur tous les tokens d'un coup avec les vrais résidus
+//                  du modèle, puis sur un token de plus, celui qu'elle propose, avec son propre résidu
 //
 // Sortie : DOSSIER/pNNN/nom-couche.K.npy, un dossier par passe. K = 0, 1… quand un nom revient plusieurs
 // fois dans la passe (hc_norm-0.0 : avant le mélangeur de tokens, hc_norm-0.1 : avant le MoE).
 // DOSSIER/logits.npy [n_tokens, n_vocab] et DOSSIER/tokens.npy.
+// Avec --mtp : DOSSIER/mNNN/ pour ses deux passes, h.npy [n_tokens, 4 × d] (résidu du modèle avant le mélangeur
+// final), mtp_logits.npy [n_tokens + 1, n_vocab] et mtp_token.npy (le token proposé).
 //
 // Les dimensions des .npy sont dans l'ordre de numpy, donc inversées par rapport à ggml.
 
@@ -24,6 +28,7 @@
 #include "ggml.h"
 #include "llama.h"
 
+#include <algorithm>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
@@ -63,6 +68,7 @@ struct dumper {
     std::vector<std::regex>    match;
     bool                       list = false;
     int                        pass = 0;
+    char                       kind = 'p'; // p : modèle, m : MTP
     std::map<std::string, int> seen;    // occurrences du nom dans la passe
     std::map<std::string, int> skipped; // types non gérés
     std::string                error;
@@ -127,7 +133,7 @@ struct dumper {
             }
         }
         char dir[16];
-        snprintf(dir, sizeof(dir), "p%03d", pass);
+        snprintf(dir, sizeof(dir), "%c%03d", kind, pass);
         fs::create_directories(out / dir);
         write_npy(out / dir / (name + "." + std::to_string(k) + ".npy"), descr, shape, dense.data(), dense.size());
         n_files++;
@@ -154,6 +160,7 @@ static int run(int argc, char ** argv) {
     dumper                   d;
     int                      n_decode = 0, ngl = 0, threads = 4;
     bool                     cache_f32 = false;
+    std::string              mtp;
     for (int i = 1; i < argc; ++i) {
         const std::string a     = argv[i];
         auto              value = [&]() -> std::string {
@@ -168,6 +175,8 @@ static int run(int argc, char ** argv) {
             d.list = true;
         } else if (a == "--cache-f32") {
             cache_f32 = true;
+        } else if (a == "--mtp") {
+            mtp = value();
         } else if (a == "--decode") {
             n_decode = std::stoi(value());
         } else if (a == "--ngl") {
@@ -181,7 +190,7 @@ static int run(int argc, char ** argv) {
         }
     }
     if (pos.size() != 3) {
-        throw std::runtime_error("usage : dump_tensors MODELE.gguf TOKENS.txt DOSSIER [--match REGEX] [--list] [--decode K] [--ngl N] [--threads N] [--cache-f32]");
+        throw std::runtime_error("usage : dump_tensors MODELE.gguf TOKENS.txt DOSSIER [--match REGEX] [--list] [--decode K] [--ngl N] [--threads N] [--cache-f32] [--mtp FICHIER]");
     }
     std::vector<llama_token> tokens;
     std::ifstream            in(pos[1]);
@@ -203,10 +212,14 @@ static int run(int argc, char ** argv) {
     if (ngl == 0) {
         mp.devices = no_devices; // sinon le GPU calcule quand même une partie du prefill
     }
-    llama_model * model = llama_model_load_from_file(pos[0].c_str(), mp);
-    if (!model) {
-        throw std::runtime_error("modèle illisible : " + pos[0]);
-    }
+    auto load = [&](const std::string & path) {
+        llama_model * m = llama_model_load_from_file(path.c_str(), mp);
+        if (!m) {
+            throw std::runtime_error("modèle illisible : " + path);
+        }
+        return m;
+    };
+    llama_model * model = load(pos[0]);
     const int n_vocab = llama_vocab_n_tokens(llama_model_get_vocab(model));
     for (llama_token t : tokens) {
         if (t < 0 || t >= n_vocab) {
@@ -214,19 +227,37 @@ static int run(int argc, char ** argv) {
         }
     }
     llama_context_params cp = llama_context_default_params();
-    cp.n_ctx = cp.n_batch = cp.n_ubatch = (uint32_t) (n + 255) / 256 * 256;
+    cp.n_ctx = cp.n_batch = cp.n_ubatch = (uint32_t) (n + 256) / 256 * 256; // au moins n + 1, pour le MTP
     cp.n_threads = cp.n_threads_batch = threads;
     if (cache_f32) {
         cp.type_k = cp.type_v = GGML_TYPE_F32;
     }
     cp.cb_eval           = on_tensor;
     cp.cb_eval_user_data = &d;
-    llama_context * ctx  = llama_init_from_model(model, cp);
-    if (!ctx) {
-        throw std::runtime_error("contexte refusé");
+    auto open_context = [&](llama_model * m) {
+        llama_context * c = llama_init_from_model(m, cp);
+        if (!c) {
+            throw std::runtime_error("contexte refusé");
+        }
+        // la création du contexte peut faire tourner le graphe à vide : on oublie ce qui a été vu
+        d.seen.clear();
+        return c;
+    };
+    auto check = [&](int rc) {
+        if (rc != 0 || !d.error.empty()) {
+            throw std::runtime_error("llama_decode a échoué (" + std::to_string(rc) + ") " + d.error);
+        }
+        d.pass++;
+        d.seen.clear();
+    };
+    llama_context * ctx = open_context(model);
+    char            streams[16] = "0";
+    llama_model_meta_val_str(model, "qwen4exp.hyper_connection.count", streams, sizeof(streams));
+    const size_t       n_h = (size_t) llama_model_n_embd(model) * std::stoi(streams);
+    std::vector<float> h; // résidu de chaque token avant le mélangeur final, que lit le MTP
+    if (!mtp.empty()) {
+        llama_set_embeddings_nextn(ctx, true, false);
     }
-    // la création du contexte peut faire tourner le graphe à vide : on oublie ce qui a été vu
-    d.seen.clear();
 
     std::vector<int> passes;
     if (n > n_decode) {
@@ -246,15 +277,58 @@ static int run(int argc, char ** argv) {
             batch.seq_id[i][0] = 0;
             batch.logits[i]    = 1;
         }
-        const int rc = llama_decode(ctx, batch);
-        if (rc != 0 || !d.error.empty()) {
-            throw std::runtime_error("llama_decode a échoué (" + std::to_string(rc) + ") " + d.error);
+        check(llama_decode(ctx, batch));
+        if (!mtp.empty()) {
+            const float * r = llama_get_embeddings_nextn(ctx);
+            h.insert(h.end(), r, r + (size_t) size * n_h);
         }
         const float * l = llama_get_logits(ctx);
         logits.insert(logits.end(), l, l + (size_t) size * n_vocab);
         p0 += size;
-        d.pass++;
-        d.seen.clear();
+    }
+    if (!mtp.empty()) {
+        d.kind = 'm';
+        d.pass = 0;
+        mp.load_mtp        = true;
+        llama_model * head = load(mtp);
+        cp.ctx_type        = LLAMA_CONTEXT_TYPE_MTP;
+        cp.ctx_other       = ctx;
+        llama_context * ctx_mtp = open_context(head);
+        llama_set_embeddings_nextn(ctx_mtp, true, false);
+
+        std::vector<float> out;
+        auto               step = [&](int first, const std::vector<llama_token> & toks, const float * state) {
+            llama_batch_ext * b = llama_batch_ext_init(ctx_mtp);
+            for (int i = 0; i < (int) toks.size(); ++i) {
+                const llama_pos p   = first + i;
+                const int32_t   idx = llama_batch_ext_add_token(b, 0, toks[i]);
+                if (idx < 0 || !llama_batch_ext_set_pos(b, idx, &p) || !llama_batch_ext_set_embd_state(b, idx, { state + i * n_h, 1, n_h }) ||
+                    !llama_batch_ext_set_output_logits(b, idx, true)) {
+                    throw std::runtime_error("entrée refusée par le MTP");
+                }
+            }
+            check(llama_process(ctx_mtp, LLAMA_PROCESS_TYPE_DECODE, b));
+            llama_batch_ext_free(b);
+            const float * l = llama_get_logits(ctx_mtp);
+            out.insert(out.end(), l, l + toks.size() * n_vocab);
+        };
+        // le token de rang p va avec le résidu du rang p-1 ; zéro avant le premier, comme common/speculative.cpp
+        std::vector<float> shifted(n_h, 0.0f);
+        shifted.insert(shifted.end(), h.begin(), h.end() - n_h);
+        step(0, tokens, shifted.data());
+        const float *            last     = out.data() + (size_t) (n - 1) * n_vocab;
+        const llama_token        proposed = (llama_token) (std::max_element(last, last + n_vocab) - last);
+        const float *            own      = llama_get_embeddings_nextn(ctx_mtp) + (size_t) (n - 1) * n_h;
+        const std::vector<float> own_h(own, own + n_h);
+        step(n, { proposed }, own_h.data());
+        if (!d.list) {
+            write_npy(d.out / "h.npy", "<f4", { n, (int64_t) n_h }, h.data(), h.size() * sizeof(float));
+            write_npy(d.out / "mtp_logits.npy", "<f4", { n + 1, n_vocab }, out.data(), out.size() * sizeof(float));
+            write_npy(d.out / "mtp_token.npy", "<i4", { 1 }, &proposed, sizeof(proposed));
+        }
+        llama_free(ctx_mtp);
+        llama_model_free(head);
+        d.pass = (int) passes.size() + 2; // pour le résumé
     }
     if (!d.list) {
         write_npy(d.out / "logits.npy", "<f4", { n, n_vocab }, logits.data(), logits.size() * sizeof(float));

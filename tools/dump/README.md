@@ -23,6 +23,7 @@ R = np.load("dumps/a/p000/l_last-0.0.npy")                  # [T, 4 flux, 256]
 ```
 - **Toujours sur le processeur** (`--ngl 0`, par défaut) pour un corrigé : l'enregistrement n'y change pas un bit. Sur CUDA, il empêche la fusion de certaines opérations et les logits changent un peu.
 - `--list` affiche tous les noms ; `--decode K` fait passer les K derniers tokens un par un.
+- `--mtp mtp-mini-F32.gguf` fait ensuite tourner la tête MTP. Passe `m000` : tous les tokens, avec les vrais résidus du modèle (`h.npy`). Passe `m001` : le token qu'elle propose, avec son propre résidu. Logits des deux dans `mtp_logits.npy`.
 - `--cache-f32` ne concerne que l'indexer : llama.cpp reconvertit K et V en fp16 juste avant l'attention.
 
 ## Correspondance avec la fiche
@@ -51,4 +52,6 @@ R = np.load("dumps/a/p000/l_last-0.0.npy")                  # [T, 4 flux, 256]
 | | `ffn_moe_out-i.0`, `ffn_shexp_gated-i.0`, `ffn_out-i.0` | `routés`, `partagé`, `y` |
 | PLE | `ple_embd.0` | `e` |
 | | `ple_gate-1.0`, `ple_gated_value-1.0`, `ple_conv_out-1.0` | `a`, `G`, `C` |
+| MTP | `mtp_tok_embd-i.0`, `mtp_enorm-i.0`, `mtp_hnorm-i.0` | `embedding(tok)`, `e` (répété 4 fois), `a` |
+| | `mtp_eh_proj-i.0`, `h_nextn-i.0` | `R` à l'entrée du bloc, puis `R` rendu |
 | Sortie | `result_norm.0`, `logits.npy` | `x` final, `logits` |
