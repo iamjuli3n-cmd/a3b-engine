@@ -19,6 +19,7 @@ Le paquet `gguf` vient du sous-module `third_party/llama.cpp/gguf-py` (même SHA
 | `moe_cache_sim.py eval.trace --calib calib.trace` | Rejoue des traces de routage dans un cache d'experts simulé : défauts et octets par passe selon la taille, la politique et le nombre de tokens. Donne aussi la couverture, la réutilisation et la prédiction L → L+1 | #14 |
 | `setup_tower.sh ÉTAPE` | Prépare la tour : dépendances, CUDA, llama.cpp, poids. Guide : `docs/setup-tour.md` | #16 |
 | `model_files.py models [--download]` | Télécharge et vérifie les poids (tailles et sha256 figés) | #16 |
+| `ngram_lookup.py traces/…` | Tokens par passe qu'un spéculatif par n-gram accepterait sur des traces Claude Code. Résultats : `docs/PROFILING.md` | #18 |
 | `corpus.py` | Construit le corpus de code (calibration 700K tokens, évaluation 300K) à partir des projets figés dans `corpus.json` | #17 |
 | `machine.py [--check]` | Relevé de la machine sans donnée personnelle (M0.2) ; `--check` : conditions qui faussent un bench | #16 |
 | `gguf_header.py <url-ou-chemin>… [--md] [--json f]` | Lit métadonnées et table des tenseurs d'un GGUF par requêtes HTTP Range (quelques Mo au lieu de 33 Go) et vérifie la cohérence des tailles | #6 |

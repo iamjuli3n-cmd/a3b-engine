@@ -66,8 +66,8 @@ def fetch(url: str, cache: Path) -> bytes:
     return cache.read_bytes()
 
 
-def token_counter(spec: dict, cache: Path):
-    """Compte les tokens avec le vocabulaire officiel de Qwen4."""
+def tokenizer(spec: dict, cache: Path):
+    """Fonction texte -> tokens, avec le vocabulaire officiel de Qwen4 (sans tokens spéciaux)."""
     import tiktoken
     from tiktoken.load import load_tiktoken_bpe
 
@@ -75,7 +75,12 @@ def token_counter(spec: dict, cache: Path):
     if hashlib.sha256(fetch(spec["url"], path)).hexdigest() != spec["sha256"]:
         raise ValueError(f"{path} : sha256 inattendu")
     enc = tiktoken.Encoding("qwen4", pat_str=PATTERN, mergeable_ranks=load_tiktoken_bpe(str(path)), special_tokens={})
-    return lambda text: len(enc.encode_ordinary(text))
+    return enc.encode_ordinary
+
+
+def token_counter(spec: dict, cache: Path):
+    encode = tokenizer(spec, cache)
+    return lambda text: len(encode(text))
 
 
 def source_files(src: dict, archive: bytes) -> list[tuple[str, str]]:
