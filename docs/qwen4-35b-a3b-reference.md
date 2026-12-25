@@ -219,6 +219,8 @@ HC_combine(R, y, w) :
 | W_up | `hc_{attn,ffn}_up` | [8192 × 256] | portes |
 | sortie | `output_hc_{norm,down,up}` | [8192], [256 × 8192], [8192 × 256] | mélangeur final |
 
+**Coût** (calculé depuis la table des tenseurs) : 81 mélanges par token, soit 0,53 Go lus, ~16 % des 3,27 Go. Aucun état d'un token à l'autre.
+
 Sources : HF `:1494-1522` (mélange), `:1567-1568` (recombinaison), `:76-96` (norme) ; llama.cpp `:362` (`build_hc_mix`), `:431` (`build_hc_combine`).
 
 ### Gated DeltaNet (30 couches)
@@ -553,6 +555,7 @@ Compté le 2026-12-25 depuis les formes des 1 466 tenseurs du checkpoint HF (`c9
 - Noms exacts des tenseurs dans le GGUF `qwen4exp` (enum dans `src/llama-arch.h`, chargement dans `src/models/qwen4exp.cpp:176`).
 
 ## Sources
+- https://arxiv.org/abs/2409.19606 (Hyper-Connections, article d'origine ; résumé lu le 2026-12-25)
 - https://huggingface.co/blog/qwen4
 - https://huggingface.co/Qwen/Qwen4-35B-A3B/blob/main/config.json
 - https://github.com/huggingface/transformers/blob/v5.27.1/src/transformers/models/qwen4_moe/modeling_qwen4_moe.py

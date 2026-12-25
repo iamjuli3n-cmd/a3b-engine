@@ -1,0 +1,117 @@
+# Cours 01 : l'architecture de Qwen4-35B-A3B
+
+Ce cours explique **l'idée et le pourquoi** de chaque bloc du modèle. Les formules exactes, les noms de tenseurs et les sources sont dans la [fiche de référence](../qwen4-35b-a3b-reference.md), citée ici « fiche ».
+
+| Section | État |
+|---|---|
+| [1. Hyper-connections](#1-hyper-connections) | écrite |
+| 2. Gated DeltaNet | à venir |
+| 3. QSA et son indexer | à venir |
+| 4. MoE | à venir |
+| 5. PLE | à venir |
+| 6. MTP | à venir |
+
+Chaque section se termine par une case « je sais l'expliquer ». C'est toi qui la coches.
+
+## Le trajet d'un token
+```
+token → embedding → [ couche 0 ] → [ couche 1 ] → … → [ couche 39 ] → mélange final → LM head → token suivant
+
+une couche :   mélange → DeltaNet ou QSA → ajout   puis   mélange → MoE → ajout
+```
+- **DeltaNet ou QSA** : le token va chercher de l'information dans le passé. Trois couches sur quatre utilisent le DeltaNet, la quatrième la QSA.
+- **MoE** : le token est transformé seul, sans regarder les autres.
+- **Mélange et ajout** : ce sont les hyper-connections. Elles relient tous les blocs entre eux, donc on commence par elles.
+
+Détail : fiche, [Enchaînement d'une couche](../qwen4-35b-a3b-reference.md#enchaînement-dune-couche).
+
+---
+
+## 1. Hyper-connections
+
+### Le point de départ : le résidu classique
+Dans un transformer habituel, chaque token porte un vecteur, le **résidu**. Chaque bloc le lit, calcule quelque chose, puis **ajoute** son résultat :
+```
+R = R + bloc(norme(R))
+```
+C'est comme un carnet unique que tous les blocs se passent : chacun lit tout et écrit à la suite. L'ajout compte beaucoup, car rien n'est effacé et l'information du début peut traverser 40 couches.
+
+La limite : il n'y a qu'un carnet. Un bloc ne peut pas dire « cette note est utile pour la suite, celle-là beaucoup moins ».
+
+### L'idée : quatre carnets au lieu d'un
+Ici, chaque token porte **4 résidus**, appelés **flux**, de 2 048 valeurs chacun. Au départ, ce sont 4 copies de l'embedding. Autour de chaque bloc, il y a deux opérations :
+
+1. **Mélanger (lire)** : fabriquer une seule entrée de 2 048 valeurs à partir des 4 flux. Une **porte** entre 0 et 1, pour chaque valeur de chaque flux, dit combien on en prend.
+2. **Ajouter (écrire)** : le bloc produit une seule sortie `y`. On l'ajoute aux 4 flux, avec un **poids différent par flux**, entre 0 et 2.
+
+```
+        flux 0 ─┐                              ┌─► flux 0 + w0 · y
+        flux 1 ─┤  portes                      ├─► flux 1 + w1 · y
+R =     flux 2 ─┼────────► x ──► bloc ──► y ───┼─► flux 2 + w2 · y
+        flux 3 ─┘                              └─► flux 3 + w3 · y
+```
+Les portes et les poids `w` ne sont pas fixes : ils sont **recalculés pour chaque token**, à partir de son résidu. Le modèle décide donc au cas par cas quoi lire et où écrire.
+
+**Ce que ça implique** : un ajout ne mélange jamais les flux entre eux. Tous reçoivent les mêmes `y`, avec des dosages différents. Chaque flux est donc une **pondération différente du même historique** : l'un peut garder surtout le début, un autre surtout les dernières couches. Seul le PLE, à la couche 1, ajoute aussi une partie propre à chaque flux.
+
+Pourquoi les auteurs de cette famille de méthodes le font : pour ajuster la force des liens entre couches éloignées et obtenir un meilleur modèle au pré-entraînement ([article d'origine](https://arxiv.org/abs/2409.19606), résumé). Nous n'avons pas comparé la variante de Qwen à celle de l'article.
+
+### Un exemple à la main
+Deux flux de 2 valeurs, avec des portes choisies pour l'exemple. Le flux 1 est 10 fois plus petit que le flux 0.
+
+| Étape | Flux 0 | Flux 1 |
+|---|---|---|
+| Résidu `R` | [3 ; 4] | [0,3 ; −0,4] |
+| Taille moyenne (RMS) | 3,54 | 0,354 |
+| Normalisé `N` | [0,85 ; 1,13] | [0,85 ; −1,13] |
+| Portes `G` | [0,9 ; 0,5] | [0,1 ; 0,5] |
+
+- **Lire** : `x` = moyenne de `G × N` = [(0,9 × 0,85 + 0,1 × 0,85) / 2 ; (0,5 × 1,13 − 0,5 × 1,13) / 2] = **[0,42 ; 0]**.
+- **Le bloc répond**, disons, `y` = [1 ; −2].
+- **Écrire** avec `w` = [1 ; 0,2] : flux 0 = **[4 ; 2]**, flux 1 = **[0,5 ; −0,8]**.
+
+Une fois normalisés, les deux flux ont la même taille : le petit compte autant que le grand, et ce sont les portes qui décident. C'est pour cela que la norme se fait **flux par flux**. Avec une norme commune, le flux 1 serait resté 10 fois plus petit et presque invisible.
+
+L'écriture se fait dans le résidu **d'origine**, pas dans la version normalisée. La norme ne sert qu'à lire.
+
+### Le calcul des portes, et l'astuce du rang faible
+Il faut 8 192 portes (4 × 2 048), calculées à partir de 8 192 valeurs. Une matrice directe aurait 67 millions de paramètres, et il en faudrait 81. Le modèle passe donc par un goulot de 256 valeurs :
+```
+8 192 valeurs ──► 256 ──► 8 192 portes        soit 4,2 millions de paramètres, 16 fois moins
+```
+C'est le **rang faible** : on suppose que 256 nombres suffisent à résumer « que faut-il lire ? ». Les 4 poids `w` sont calculés à partir des mêmes valeurs normalisées.
+
+### Ce que ça coûte
+- **81 mélanges par token** : 2 par couche, plus un avant la LM head.
+- **0,53 Go lus par token**, sur 3,27 Go au total, soit **16 %** (calcul). C'est presque autant que la LM head (0,54 Go) ou que les experts routés (0,57 Go). Ces matrices doivent donc rester en VRAM.
+- **Aucune mémoire d'un token à l'autre** : contrairement au DeltaNet ou à la QSA, il n'y a rien à garder ni à annuler si le spéculatif se trompe.
+
+### Pour notre moteur
+- Le GGUF range la matrice qui descend vers 256 et celle qui donne les 4 poids `w` **dans un seul tenseur** de 260 lignes. Un seul produit matrice-vecteur donne donc les deux.
+- Il n'y a **aucune autre norme** autour des blocs : celle du mélange remplace la norme d'entrée habituelle.
+- llama.cpp a déjà un kernel CUDA qui fusionne ces étapes (`ggml/src/ggml-cuda/dsv4-hc.cu`). C'est un candidat pour M3.3.
+
+**Les trois pièges à l'implémentation**
+1. Norme par flux (sur 2 048), pas sur 8 192.
+2. La division par 4 se fait **avant** le SiLU, pas après.
+3. Le gain de la norme est déjà stocké sous la forme `1 + w` dans le GGUF : ne pas rajouter 1.
+
+Détail : fiche, [Hyper-connections](../qwen4-35b-a3b-reference.md#hyper-connections).
+
+### Vérifie que tu sais l'expliquer
+Essaie de répondre avant d'ouvrir les réponses.
+
+1. Au départ, les 4 flux sont identiques. Qu'est-ce qui les rend différents ensuite ?
+2. Pourquoi normaliser chaque flux séparément ?
+3. Que se passe-t-il si les 4 poids `w` valent tous 1 ?
+
+<details>
+<summary>Réponses</summary>
+
+1. Les poids `w`, différents pour chaque flux. Tous reçoivent la même sortie `y`, mais pas à la même dose. À la couche 1, le PLE ajoute aussi une partie propre à chaque flux.
+2. Pour qu'un flux de petite taille reste lisible. Sans cela, le plus grand écraserait les autres, et les portes ne pourraient pas vraiment choisir.
+3. Chaque flux reçoit `y` tel quel, comme dans un résidu classique. C'est ce qui arrive quand la matrice qui calcule `w` donne 0, car `2 · sigmoid(0) = 1`.
+
+</details>
+
+- [ ] **Je sais l'expliquer**
