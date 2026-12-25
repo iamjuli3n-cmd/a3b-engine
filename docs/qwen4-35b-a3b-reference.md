@@ -1,6 +1,6 @@
 # Qwen4-35B-A3B — fiche de référence vérifiée
 
-Dernière vérification : 2026-12-09 (faite depuis claude.ai) ; nom d'arch et carte du code vérifiés le 2026-12-11 dans le sous-module ; formules des blocs HC, DeltaNet et MoE vérifiées le 2026-12-25. Toute info susceptible d'avoir changé (flags, PR, perfs, fichiers) doit être revérifiée avant usage. Mettre à jour la date et la source à chaque modification.
+Dernière vérification : 2026-12-09 (faite depuis claude.ai) ; nom d'arch et carte du code vérifiés le 2026-12-11 dans le sous-module ; formules des blocs HC, DeltaNet, QSA et MoE vérifiées le 2026-12-25. Toute info susceptible d'avoir changé (flags, PR, perfs, fichiers) doit être revérifiée avant usage. Mettre à jour la date et la source à chaque modification.
 
 ## Sortie
 - Open weights publiés le 3-4 déc. 2026 (Qwen/Qwen4-35B-A3B + Qwen/Qwen4-35B-A3B-FP8), Apache-2.0.
@@ -167,7 +167,7 @@ Ordre des formes : ggml (`ne0` = dimension contiguë en premier). « DeltaNet (3
 | `blk.{i}.nextn.hc_head_up.weight` | 40 | [256, 8192] Q4_0 | 1.1 Mio |
 | `blk.{i}.nextn.hnorm.weight` | 40 | [8192] F32 | 0.0 Mio |
 
-## Blocs : formules exactes (hyper-connections, DeltaNet, MoE)
+## Blocs : formules exactes (hyper-connections, DeltaNet, QSA, MoE)
 Vérifié le 2026-12-25 dans deux implémentations indépendantes, qui concordent :
 - **HF** : `modeling_qwen4_moe.py` de transformers **v5.27.1** (`7c10499824af65dad91c0f7e0122ab6282d5994c`), dossier `src/transformers/models/qwen4_moe/`. C'est la classe du `config.json` officiel (`model_type: qwen4_moe`). Ne pas confondre avec les dossiers voisins `qwen4` et `qwen4_exp`, prévus pour d'autres `model_type`.
 - **llama.cpp** : sous-module b13186 (`d3178706`). Sauf mention contraire, les lignes sont celles de `src/models/qwen4exp.cpp`.
@@ -267,6 +267,65 @@ y    = W_out · aplatir(o)                  # [2048 × 4096]
 
 Sources : HF `:461-648` (bloc), `:385-449` (récurrence), `:104-120` (norme à porte), `:236-239` (L2) ; llama.cpp `:1212-1342` (bloc), `:686` (qkvz), `:719` (norme à porte), `src/models/models.h:14` (L2), `ggml/src/ggml-cpu/ops.cpp:11297` (récurrence) et `:10084` (conv). Permutation : `conversion/qwen.py:562-587` et `:688-742`.
 
+### Qwen Sparse Attention (10 couches : 3, 7, …, 39)
+Le bloc a deux étapes : un **indexer** choisit au plus 2 051 tokens passés, puis une attention classique ne lit que ceux-là. Les deux partent du même `x` (sortie du mélange HC).
+
+**Réponses aux questions ouvertes**
+
+| Question | Réponse |
+|---|---|
+| Score | Somme sur les 4 têtes de `ReLU(q · k_bloc)`, divisée par √128. Pas de softmax, pas de poids par tête. |
+| Top-k par tête ou partagé ? | **Partagé** : une seule sélection par token et par couche, commune aux 16 têtes d'attention. Chaque couche QSA a son propre indexer. |
+| Bloc incomplet | Jamais noté. Ses 0 à 3 tokens sont **toujours** gardés, en plus du budget de 512 blocs. |
+| Prefill | **Aucune approximation** : chaque token a sa propre sélection, limitée aux blocs terminés à sa position. Même résultat qu'en décodage token par token, aux égalités près (voir plus bas). |
+
+```
+État par couche : K, V [n × 2 × 256] ; clés de blocs B [n/4 × 128] ; clés brutes des 0 à 3 tokens du bloc en cours
+
+# --- indexer, token de rang t (à partir de 0) ---
+k_brut[t] = W_ik · x                                          # [128], ni norme ni RoPE à ce stade
+si (t+1) % 4 == 0 :                                           # le token termine le bloc g = t // 4
+    B[g] = RoPE( norme(moyenne(k_brut[t-3 .. t])) ⊙ γ_ik ; position t-3 )     # position du 1er token du bloc
+q  = RoPE( norme(W_iq · x) ⊙ γ_iq ; position t )              # [4 × 128], norme par tête
+
+n_b  = (t+1) // 4                                             # blocs terminés, celui de t compris
+s[g] = Σ_{h=0..3} max(0, q[h] · B[g]) / √128                  pour g < n_b
+G    = indices des min(512, n_b) plus grands s
+J    = { 4g .. 4g+3 pour g ∈ G }  ∪  { 4·n_b .. t }           # blocs choisis, puis bloc incomplet
+
+# --- attention ---
+Q ‖ P = W_q · x                                               # par tête : 256 valeurs de Q, puis 256 de porte P
+Q     = RoPE( norme(Q) ⊙ γ_q ; t )                            # [16 × 256]
+K[t]  = RoPE( norme(W_k · x) ⊙ γ_k ; t ) ;  V[t] = W_v · x    # [2 × 256] chacun
+o[h]  = Σ_{j ∈ J} softmax_j( Q[h] · K[j, h // 8] / 16 ) · V[j, h // 8]
+y     = W_o · ( aplatir(o) ⊙ sigmoid(aplatir(P)) )            # [2048]
+```
+- `norme` = RMSNorm par tête (eps 1e-6). La porte de sortie est une sigmoïde, appliquée **avant** `W_o`.
+- **RoPE** : θ = 1e7, sur les **64 premières dimensions** seulement (sur 256 pour l'attention, sur 128 pour l'indexer), avec les mêmes fréquences. Les paires sont (i, i + 32). En texte seul, les trois positions M-RoPE sont égales, ce qui donne une RoPE ordinaire.
+- Jusqu'à 2 048 tokens, tous les blocs sont gardés : l'attention est alors dense.
+
+| Symbole | Tenseur GGUF (`blk.{i}.`) | Forme |
+|---|---|---|
+| W_iq, W_ik | `indexer.q_proj`, `indexer.k_proj` | [512 × 2048], [128 × 2048], BF16 (un seul tenseur `index_qk_proj` côté HF) |
+| γ_iq, γ_ik | `indexer.q_norm`, `indexer.k_norm` | [128], déjà sous la forme 1 + w |
+| W_q | `attn_q` | [8192 × 2048] : Q et porte **entrelacés par tête** |
+| W_k, W_v | `attn_k`, `attn_v` | [512 × 2048] |
+| γ_q, γ_k | `attn_q_norm`, `attn_k_norm` | [256], déjà sous la forme 1 + w |
+| W_o | `attn_output` | [2048 × 4096] |
+
+**Trois pièges pour notre moteur**
+1. **Un token sur quatre peut ne pas se voir lui-même.** Quand `t` termine un bloc, la queue est vide et son propre bloc passe par le top-k comme les autres. Ne jamais supposer que les tokens récents sont visibles.
+2. **Égalités à 0.** Le ReLU donne exactement 0 à tout bloc mal noté par les 4 têtes. Si moins de 512 blocs ont un score positif, le top-k complète avec des blocs à 0, choisis arbitrairement. HF n'est alors pas d'accord avec lui-même entre prefill et décodage, et la sortie change. Le kernel CPU de llama.cpp n'a pas non plus de règle d'égalité (`ggml/src/ggml-cpu/ops.cpp:8942`) ; CUDA non vérifié. **Notre top-k aura une règle fixe** : à score égal, le plus petit indice de bloc (D-032). Sans elle, D-030 n'est pas tenue. La fréquence du cas sur le vrai modèle n'est pas mesurée.
+3. **Couper une séquence au milieu d'un bloc** (rejet d'un token spéculatif, reprise d'un préfixe) demande les clés brutes du bloc coupé, car on ne peut pas les retrouver depuis la moyenne. Les blocs sont comptés depuis le début de la séquence : leurs limites ne bougent pas quand on ajoute des tokens.
+
+**Coût** (calcul maison, fp16)
+- **Lecture par token** : K et V des tokens choisis = 42 Mo pour les 10 couches, constant au-delà de 2 048 tokens. Clés de blocs = 21 Mo à 32K, 42 Mo à 64K, 84 Mo à 128K. Total à 32K : ~63 Mo, soit ~2 % des 3,27 Go de poids. Une attention dense lirait 671 Mo.
+- **Mémoire** : llama.cpp garde une clé brute **et** une place de clé de bloc par token (`src/llama-memory-hybrid-idx.cpp:53-56`), au type du cache K. Cela fait 5,1 Ko par token, soit 0,34 Go à 64K, en plus des 1,34 Go de K et V. Une clé par bloc et quelques clés brutes suffisent : 0,04 Go. Le gain, ~0,29 Go à 64K, représente ~165 experts de plus en VRAM.
+
+**Choix d'implémentation de llama.cpp** : en décodage (≤ 8 tokens par séquence), chaque token a sa liste de cellules. En prefill, 8 tokens partagent une liste (l'union de leurs choix), avec un masque par token : le résultat est le même. Une nouvelle clé de bloc est calculée tous les 4 tokens, puis relue du cache.
+
+Sources : HF `:1295-1362` (indexer), `:1117-1181` (blocs), `:1184-1247` (sélection), `:1402-1491` (attention), `:1041-1102` et `:1257-1292` (RoPE) ; llama.cpp `:895-1052` (`build_qsa_sel`), `:1134-1210` (attention), `:778` (listes partagées), `src/llama-memory-hybrid-idx.cpp:640-734` (blocs à recalculer) et `:937-1002` (blocs visibles et queue), `ggml/src/ggml-cpu/ops.cpp:12909-12989` (score).
+
 ### MoE (40 couches)
 ```
 p       = softmax( W_r · x )                        # [256], softmax sur les 256 experts, en fp32
@@ -291,12 +350,21 @@ y       = routés + partagé
 
 Sources : HF `:668-747` ; llama.cpp `:1344-1398` et `src/llama-graph.cpp:2409` (softmax `:2456`, top-k `:2522`, SwiGLU `:2680`, poids `:2791`).
 
-### Contrôle sur les fichiers réels
+### Contrôles effectués
+**Exécution** (2026-12-25) : une version naïve de ces pseudo-codes a été comparée au code HF (v5.27.1, PyTorch CPU, fp32), avec des poids aléatoires et les vraies dimensions, sauf 32 experts au lieu de 256 et un budget QSA réduit à 64 tokens.
+- Écart relatif maximal ≤ 9e-7 pour HC, DeltaNet (70 tokens, têtes dans l'ordre GGUF), MoE et QSA (hors égalités).
+- QSA : 3 tirages de 203 tokens. Sélection identique à HF, sauf sur 3 tokens au total, tous des égalités à 0 au seuil du top-k. HF diffère de lui-même (prefill contre token par token) sur ces mêmes 3 tokens.
+- Ce contrôle porte sur les formules. Il ne compare pas à llama.cpp ni aux vrais poids : ce sera M1.5.
+
+**Fichiers réels**
+
 Le 2026-12-25, de petits tenseurs F32 du GGUF ggml-org ont été comparés à ceux du checkpoint `Qwen/Qwen4-35B-A3B` (`c93e56b8`), par HTTP Range, sur les couches 0, 1 et 38 :
 - écart **nul** pour `hc_{attn,ffn}_norm` = 1 + w, `output_hc_norm` = 1 + w (tenseur unique, hors couches), `ssm_norm` = w (sans + 1), `ssm_dt.bias` et `ssm_conv1d` permutés, `ffn_gate_inp`, `ffn_gate_inp_shexp` ;
 - `ssm_a` = −exp(A_log) permuté : écart max 1,5e-5 (arrondi de `exp`). Sans la permutation, l'écart monte à 236, donc l'ordre des têtes est bien celui décrit.
 
-Non contrôlé de cette façon : les tenseurs quantifiés ou BF16 (projections, experts). Leur transformation est lue dans le code du convertisseur.
+Même contrôle pour QSA sur les couches 3 et 39 : écart nul pour `indexer.{q,k}_proj` (BF16, lignes 0-511 et 512-639 de `index_qk_proj`), `indexer.{q,k}_norm` et `attn_{q,k}_norm` = 1 + w.
+
+Non contrôlé de cette façon : les tenseurs quantifiés et les autres tenseurs BF16 (projections, experts). Leur transformation est lue dans le code du convertisseur.
 
 ## Carte du code llama.cpp (sous-module)
 Sous-module `third_party/llama.cpp`, figé sur le tag **b13186** (`d3178706c44cca43ac5f4c37b60715f9aa254938`, 2026-12-10). Les numéros de ligne valent pour ce SHA.
@@ -319,7 +387,6 @@ Sous-module `third_party/llama.cpp`, figé sur le tag **b13186** (`d3178706c44cc
 
 ## Questions ouvertes (à résoudre en lisant le code)
 - Écart 3B / 3,8B actifs : qu'est-ce qui est compté ?
-- Indexer QSA : score exact, top-k par tête ou partagé, traitement du bloc incomplet, comportement en prefill.
 - PLE : hashing des n-grammes, rôle des « 128 split parts », dim réelle d'une ligne, précision recommandée.
 - MTP : quelles entrées (hidden state final ? quel flux ?), cache KV propre, partage de l'indexer (`index_share_for_mtp_iteration` côté vLLM).
 - Noms exacts des tenseurs dans le GGUF `qwen4exp` (enum dans `src/llama-arch.h`, chargement dans `src/models/qwen4exp.cpp:176`).
