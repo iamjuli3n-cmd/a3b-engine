@@ -554,7 +554,7 @@ Compté le 2026-12-25 depuis les formes des 1 466 tenseurs du checkpoint HF (`c9
 - Pour la vitesse, le chiffre utile est **3,32 B** : ce qui est vraiment lu à chaque token.
 
 ## Questions ouvertes (à résoudre en lisant le code)
-- Noms exacts des tenseurs dans le GGUF `qwen4exp` (enum dans `src/llama-arch.h`, chargement dans `src/models/qwen4exp.cpp:176`).
+Aucune pour l'instant. Toutes celles de M0.1 sont résolues dans ce fichier. Les noms exacts des tenseurs sont dans les deux tables lues dans les fichiers eux-mêmes (« Table des tenseurs du cœur » et « du sidecar MTP »), et leur rôle est donné bloc par bloc dans « Blocs : formules exactes ».
 
 ## Sources
 - https://arxiv.org/abs/2412.06464 (Gated Delta Networks ; résumé lu le 2026-12-25)
