@@ -265,6 +265,8 @@ y    = W_out · aplatir(o)                  # [2048 × 4096]
 
 ⚠️ **Piège : ordre des têtes V.** HF associe la tête V `j` à la tête K `j // 2` (ordre groupé). Le convertisseur réordonne les têtes V dans tous les tenseurs concernés (v, z, β, α, A, b, conv, colonnes de W_out) pour que ce soit `j mod 16` dans le GGUF. La sortie du bloc est la même. En revanche, comparer `v`, `S` ou `o` entre HF et llama.cpp demande la permutation `j_GGUF = 16·(j_HF mod 2) + j_HF // 2`.
 
+**Coût des poids** (calculé depuis la table des tenseurs) : 1,08 Go lus par token, ~33 % des 3,27 Go. C'est la plus grosse part des octets lus par token.
+
 **Coût de l'état** (calcul maison) : `S` pèse 2 Mio par couche, soit 62,9 Mo pour les 30 couches, **lus et réécrits à chaque token**. Cela fait ~126 Mo de trafic par token, soit ~4 % de plus que les 3,27 Go de poids, qui ne les comptent pas. `C` est négligeable (~2,9 Mo au total).
 
 Sources : HF `:461-648` (bloc), `:385-449` (récurrence), `:104-120` (norme à porte), `:236-239` (L2) ; llama.cpp `:1212-1342` (bloc), `:686` (qkvz), `:719` (norme à porte), `src/models/models.h:14` (L2), `ggml/src/ggml-cpu/ops.cpp:11297` (récurrence) et `:10084` (conv). Permutation : `conversion/qwen.py:562-587` et `:688-742`.
@@ -555,6 +557,7 @@ Compté le 2026-12-25 depuis les formes des 1 466 tenseurs du checkpoint HF (`c9
 - Noms exacts des tenseurs dans le GGUF `qwen4exp` (enum dans `src/llama-arch.h`, chargement dans `src/models/qwen4exp.cpp:176`).
 
 ## Sources
+- https://arxiv.org/abs/2412.06464 (Gated Delta Networks ; résumé lu le 2026-12-25)
 - https://arxiv.org/abs/2409.19606 (Hyper-Connections, article d'origine ; résumé lu le 2026-12-25)
 - https://huggingface.co/blog/qwen4
 - https://huggingface.co/Qwen/Qwen4-35B-A3B/blob/main/config.json
