@@ -92,6 +92,10 @@ Mesure : tok/s en décodage sur un prompt de 32K, médiane de 5 runs, par un scr
 - `--cache-ram 0` pour les benchs de décodage (8 Go de RAM rendus). Pour le TTFT sur la trace Claude Code, faire une **variante avec cache de prompts** (c'est l'équivalent de notre cache de préfixes).
 - **Ordre de grandeur externe**, non reproduit (`arczhi/5060ti-qwen4`, RTX 5060 Ti 16 Go, Ryzen 9 9950X, KV q8_0, MTP, prompt de ~1 500 tokens) : 49 tok/s sans cache, 67 avec `-ncmoe 24` et 2 Gio, 127 avec `-cmoe` et 10 Gio. L'ancienne grille s'arrêtait à 3 Gio.
 
+**Outils déjà fournis par llama.cpp** (b13186) :
+- `scripts/moe-cache-tune.py -- llama-server -m $M -cmoe …` choisit `--moe-cache-mib` et `--moe-cache-cpu-share` : 6 essais, un modèle de temps ajusté, puis une simulation des autres réglages. À lancer en M0.3 avant notre propre balayage, pour vérifier que la baseline est bien réglée.
+- `LLAMA_MOE_CACHE_TRACE=fichier` enregistre les experts choisis à chaque passe (`src/llama-moe-cache.cpp:1163`, format `:1482`). C'est la source des traces de M1.2, à donner à `tools/moe_cache_sim.py`. **Ne pas mesurer de vitesse en même temps** : la trace désactive la recherche dans le graphe (`:1174`). Enregistrer sans spéculatif, et la calibration et l'évaluation dans deux fichiers.
+
 ### 3.3 Avec MTP (seconde baseline officielle, palier 3 de D-027)
 ```bash
 ... (config 3.2 retenue) \
