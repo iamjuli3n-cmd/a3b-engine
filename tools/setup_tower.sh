@@ -69,6 +69,9 @@ step_llama() { # llama.cpp au commit figé du sous-module
     local sha
     sha=$(git -C "$LLAMA" rev-parse --short=7 HEAD)
     "$BUILD/bin/llama-server" --version 2>&1 | tee /dev/stderr | grep -q "$sha" || die "le binaire n'affiche pas le commit figé $sha"
+    # enregistreur de tenseurs, compilé contre la même version (tools/dump/README.md)
+    g++ -std=c++20 -O2 -I"$LLAMA/include" -I"$LLAMA/ggml/include" tools/dump/dump_tensors.cpp \
+        -L"$BUILD/bin" -lllama -lggml -lggml-base -Wl,-rpath,"$PWD/$BUILD/bin" -o "$BUILD/bin/dump_tensors"
 }
 
 step_model() { # ~34 Go, reprend si interrompu

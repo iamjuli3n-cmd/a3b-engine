@@ -307,3 +307,20 @@ Format : contexte, options, choix, raison. Les décisions D-001 à D-018 sont is
   - **Une PR est mergée quand** : les tests passent ; le chiffre de bench est noté dans `bench/RESULTS.md`, si elle touche aux performances ; le cours est écrit ; l'utilisateur sait expliquer le code. **C'est l'utilisateur qui merge.**
   - **Autorisation permanente** : Claude commite, pousse et ferme un ticket sans demander, quand tous les critères « Fait quand » sont remplis, puis il résume. Il demande toujours avant une décision d'architecture ou un changement de critère (D-019).
 - **Raison** : une PR n'apporte rien à un texte déjà validé dans la discussion. Pour le code, elle donne un moment précis où vérifier « rien n'est mergé que l'utilisateur ne sache expliquer » et « un cours par feature ».
+
+## D-034 — Seuil du niveau 2 de la Règle 2 — ⏸️ PROPOSITION, à trancher en M1.5c
+- **Contexte** (2026-12-25, #20) : le niveau 2 demande KLD < 1e-4 et top-1 ≥ 99,5 % face à llama.cpp, à routage imposé (D-026). Mesures sur le Qwen4 miniature (#19, poids **aléatoires**, b13708) :
+
+  | Comparaison | KLD moyenne | Top-1 |
+  |---|---|---|
+  | Nos formules contre llama.cpp, poids F32, routage imposé | **5e-12** | 100 % |
+  | Nos formules contre llama.cpp, poids Q4_K_M, routage imposé | **3,7e-4** | 96,3 % |
+  | llama.cpp contre lui-même, Q4_K_M, même processeur : 150 tokens d'un coup ou un par un (routage libre) | 1,5e-4 | 98,7 % |
+  | Idem sur CUDA | 6,0e-4 | 97,3 % |
+
+- **Cause** : llama.cpp arrondit aussi les entrées en 8 bits (tableau dans la fiche de référence). Un écart de 1e-7 suffit à faire basculer un arrondi, et ces bascules s'accumulent. Un moteur juste peut donc dépasser 1e-4 avec des poids quantifiés.
+- **Proposition** : séparer ce que le seuil actuel mélange.
+  - **2a, les formules** : modèle miniature en F32, routage imposé, KLD < 1e-8. Aucun arrondi ne peut cacher un bug.
+  - **2b, le vrai fichier** : routage imposé, seuil fixé par rapport au bruit de llama.cpp mesuré sur ce même fichier, au lieu d'une valeur absolue.
+- **Ce qui n'est pas établi** : le comportement du vrai modèle. Des poids aléatoires peuvent amplifier davantage, et ExLlamaV3 atteint 2e-5 contre lui-même à routage imposé sur le vrai modèle (D-026). **Le seuil actuel reste donc en vigueur** jusqu'aux mesures de M1.5c.
+- **Pour D-030** : la dépendance au nombre de tokens par passe vient, dans llama.cpp, de kernels différents qui n'arrondissent pas de la même façon. Notre moteur doit utiliser **la même règle d'arrondi** quelle que soit la largeur de la passe.

@@ -495,7 +495,26 @@ Sources : llama.cpp `:323-335` (tenseurs), `:566-569` (`R` transmis), `:591-684`
 - Écart relatif maximal ≤ 9e-7 pour HC, DeltaNet (70 tokens, têtes dans l'ordre GGUF), MoE et QSA (hors égalités).
 - QSA : 3 tirages de 203 tokens. Sélection identique à HF, sauf sur 3 tokens au total, tous des égalités à 0 au seuil du top-k. HF diffère de lui-même (prefill contre token par token) sur ces mêmes 3 tokens.
 - PLE : constantes recalculées depuis la configuration (`seed` 1234) égales à celles du GGUF ; 16 lignes identiques à HF sur 4 000 tokens aléatoires, dont 589 EOS ; bloc à 4e-7 près (table réduite).
-- Ce contrôle porte sur les formules. Il ne compare pas à llama.cpp ni aux vrais poids : ce sera M1.5.
+- Ce contrôle porte sur les formules, pas sur les vrais poids : ce sera M1.5.
+
+**Contre llama.cpp** (2026-12-25, #20) : le modèle entier, réécrit en NumPy depuis ces pseudo-codes, a été comparé étape par étape aux calculs de llama.cpp b13708 (processeur) sur le Qwen4 miniature (#19 : 8 couches, 16 experts, poids aléatoires en F32, 150 tokens, routage imposé).
+- Écart relatif ≤ 2e-6 sur toutes les étapes des couches 0 à 2, PLE compris, et ≤ 1e-5 ensuite, sauf autour de l'attention (≤ 1e-4), où K et V sont arrondis en fp16.
+- Logits : KLD moyenne **5e-12**, top-1 100 %, aucun routage différent sur 1 200. Une sélection QSA sur 300 diffère : une égalité à 0, le cas de D-032.
+- Le MTP n'est pas couvert.
+
+### Ce que llama.cpp arrondit en plus des poids
+Mesuré le 2026-12-25 (b13708, #20), une multiplication à la fois, avec l'entrée exacte de llama.cpp. Avec un poids quantifié, llama.cpp arrondit aussi **le vecteur d'entrée**, et la façon dépend du processeur et du nombre de tokens par passe. Écart relatif sans tenir compte de cet arrondi : 5e-3 à 2e-2. En le reproduisant : ≤ 1e-6, sauf mention contraire.
+
+| Poids | Processeur | CUDA, 1 token | CUDA, 150 tokens |
+|---|---|---|---|
+| Q8_0 | 8 bits par bloc de 32, échelle fp16 | idem | 8 bits par bloc de 32, échelle **fp32** |
+| Q4_K (experts) | 8 bits par bloc de **256**, échelle fp32 | 8 bits par bloc de 32, échelle fp16 (`down` : non expliqué, reste 1e-3) | non expliqué en entier (reste 8e-4) ; échelles des poids en fp16 |
+| BF16 | entrée en BF16 | pas d'arrondi | entrée en BF16 |
+| F32 | pas d'arrondi | pas d'arrondi | reste 2e-4 |
+
+- K et V sont en fp16 dans l'attention, même avec un cache en fp32.
+- Notre moteur n'a pas à copier ces arrondis : ils servent la vitesse de llama.cpp et l'éloignent un peu du calcul exact.
+- Conséquences pour la Règle n°2 : D-034.
 
 **Fichiers réels**
 
