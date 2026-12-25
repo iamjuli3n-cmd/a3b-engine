@@ -21,7 +21,7 @@ Le moteur n'améliore pas l'intelligence du modèle : il exécute les mêmes cal
 
 ## Usage visé
 - **Agent de code appelé depuis Claude Code**, qui exécute des tickets déjà cadrés par un modèle frontier (Opus). Langages : Python, Rust, C++, C#, C.
-- Contexte : **optimisé pour 64K**, supporté jusqu'à 128K. Le prompt système et les outils de Claude Code consomment un socle fixe (~15-25K tokens, non vérifié).
+- Contexte : **optimisé pour 64K**, supporté jusqu'à 128K. Le prompt système et les outils de Claude Code consomment un socle fixe : ≈ 18,5K tokens Qwen à la première requête (mesuré le 2026-12-25 sur 3 sessions, sans serveur MCP, hors balises du chat). Un petit ticket finit entre 34K et 49K.
 - Thinking : tous les niveaux supportés (xhigh/high/low/off). Le niveau par défaut sera choisi **par la mesure** (qualité du ticket et temps total), pas a priori.
 - Texte seul, pas de vision en v1.
 
