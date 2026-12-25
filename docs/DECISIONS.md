@@ -283,3 +283,17 @@ Format : contexte, options, choix, raison. Les décisions D-001 à D-018 sont is
   - plus de **2 échecs d'appels d'outils sur 20** tickets types : on corrige le format avant d'optimiser quoi que ce soit ;
   - traduction de plus de **~300 lignes** : on réutilise le code de llama.cpp (MIT, crédité) au lieu d'écrire le nôtre.
 - **À vérifier avec Claude Code** : l'issue llama.cpp #34859 (ouverte au 2026-12-24) signale un champ `input` absent au début des appels d'outils en streaming.
+
+## D-032 — Règle d'égalité du top-k de l'indexer QSA
+- **Contexte** (2026-12-25, issue #3) : le score d'un bloc est une somme de ReLU, donc il vaut exactement 0 pour tout bloc mal noté par les 4 têtes. Si moins de 512 blocs ont un score positif, le top-k complète avec des blocs à 0, sans règle définie. Contrôle fait avec des poids aléatoires : le code Hugging Face choisit alors des blocs différents en prefill et token par token, et la sortie change.
+- **Options** :
+  - ne rien fixer, comme les implémentations de référence : le résultat dépendrait de la façon dont le GPU découpe le travail, ce que D-030 interdit ;
+  - écarter les blocs à score 0 : règle simple, mais elle retire des tokens que le modèle lit normalement ;
+  - départager par l'indice du bloc.
+- **Choix** : à score égal, on garde le **plus petit indice de bloc**. Le top-k trie donc par (score décroissant, indice croissant).
+- **Raison** : le résultat ne dépend que des scores, pas du nombre de tokens par passe ni de l'ordre des threads. Le nombre de blocs lus reste celui du modèle.
+- **Conséquences** :
+  - test du kernel top-k avec beaucoup de scores à 0, et comparaison des sélections pour k = 1 à 4 (D-030) ;
+  - Règle 2, niveau 2 : aucun effet, car la sélection est reprise de llama.cpp ;
+  - Règle 2, niveau 3 : un écart avec llama.cpp est possible sur ces égalités. Il compte dans la KLD comme n'importe quel autre écart.
+- **À mesurer** : la fréquence du cas sur le vrai modèle (M1.2, avec la collecte des traces de routage).
