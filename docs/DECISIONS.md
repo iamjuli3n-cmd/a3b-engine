@@ -297,3 +297,12 @@ Format : contexte, options, choix, raison. Les décisions D-001 à D-018 sont is
   - Règle 2, niveau 2 : aucun effet, car la sélection est reprise de llama.cpp ;
   - Règle 2, niveau 3 : un écart avec llama.cpp est possible sur ces égalités. Il compte dans la KLD comme n'importe quel autre écart.
 - **À mesurer** : la fréquence du cas sur le vrai modèle (M1.2, avec la collecte des traces de routage).
+
+## D-033 — Méthode de travail : commits directs, puis PR dès le premier code
+- **Contexte** (2026-12-25) : jusqu'ici, on écrit surtout de la doc et des décisions. Faut-il passer par des pull requests ?
+- **Choix** :
+  - **Doc, décisions, petits outils** : commit direct sur `main`, un sujet par commit, avec le numéro du ticket.
+  - **Code dans `reference/`, `kernels/` ou `engine/`** : une branche et une PR par ticket. La première arrive en M1.5a.
+  - **Une PR est mergée quand** : les tests passent ; le chiffre de bench est noté dans `bench/RESULTS.md`, si elle touche aux performances ; le cours est écrit ; l'utilisateur sait expliquer le code. **C'est l'utilisateur qui merge.**
+  - **Autorisation permanente** : Claude commite, pousse et ferme un ticket sans demander, quand tous les critères « Fait quand » sont remplis, puis il résume. Il demande toujours avant une décision d'architecture ou un changement de critère (D-019).
+- **Raison** : une PR n'apporte rien à un texte déjà validé dans la discussion. Pour le code, elle donne un moment précis où vérifier « rien n'est mergé que l'utilisateur ne sache expliquer » et « un cours par feature ».
