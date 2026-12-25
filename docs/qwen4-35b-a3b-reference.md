@@ -1,6 +1,6 @@
 # Qwen4-35B-A3B — fiche de référence vérifiée
 
-Dernière vérification : 2026-12-09 (faite depuis claude.ai) ; nom d'arch et carte du code vérifiés le 2026-12-11 dans le sous-module ; formules des blocs HC, DeltaNet, QSA, MoE et PLE vérifiées le 2026-12-25. Toute info susceptible d'avoir changé (flags, PR, perfs, fichiers) doit être revérifiée avant usage. Mettre à jour la date et la source à chaque modification.
+Dernière vérification : 2026-12-09 (faite depuis claude.ai) ; nom d'arch et carte du code vérifiés le 2026-12-11 dans le sous-module ; formules des blocs HC, DeltaNet, QSA, MoE, PLE et MTP vérifiées le 2026-12-25. Toute info susceptible d'avoir changé (flags, PR, perfs, fichiers) doit être revérifiée avant usage. Mettre à jour la date et la source à chaque modification.
 
 ## Sortie
 - Open weights publiés le 3-4 déc. 2026 (Qwen/Qwen4-35B-A3B + Qwen/Qwen4-35B-A3B-FP8), Apache-2.0.
@@ -17,10 +17,10 @@ Dernière vérification : 2026-12-09 (faite depuis claude.ai) ; nom d'arch et ca
 - MoE : 256 experts, 8 routés + 1 partagé, intermediate 512 (expert et partagé), coefficient d'aux loss 0,001.
 - Hyper-connections : 4 flux résiduels, rang faible 256. Des portes apprises mélangent les 4 flux avant chaque bloc ; la sortie est rajoutée à chaque flux avec une échelle par flux.
 - PLE / n-gram (« engram ») : ~20,5B params, appliqué à la couche d'indice 1 (la 2e couche ; `ple.layers = [1]` dans le GGUF). n-gram 3, base vocab 10M, 8 têtes par n-gram, 128 parts, dim 2048 une fois concaténées (16 lignes de 128, mesuré dans le GGUF), conv kernel 4. 16 lignes lues par token (8 pour le bigramme, 8 pour le trigramme), concaténées, injectées dans chaque flux puis mélangées par une convolution courte.
-- MTP : 1 couche full attention (~2B params), mode hybride, sans embeddings dédiés.
+- MTP : 1 couche QSA + MoE (~2B params annoncés, voir « Comptage des paramètres »), mode hybride, sans embeddings dédiés.
 - Vision : ViT 27 couches, hidden 1152, 16 têtes, patch 16, merge 2×2, sortie 2048.
 - Contexte natif : 1 048 576 tokens. Seules les 10 couches QSA ont un cache KV ; les 30 couches DeltaNet ont un état de taille fixe.
-- Params : ~35B cœur, ~3B actifs (Unsloth) / ~3,8B actifs (blog HF), ~56B au total. Estimation maison : experts ≈ 32,2B, non-experts ≈ 2,5-3B.
+- Params : 35,0B cœur, ~56B au total avec la table PLE. Actifs : 3B (fiche officielle) ou ~3,8B (blog HF) selon ce qu'on compte, voir « Comptage des paramètres ».
 
 ## Fichiers GGUF
 - ggml-org : Q2_K 27,9 Go ; Q4_K_M 32,9 Go (+ sidecar MTP Q4_0 1,09 Go) ; Q8_0 49 Go (+ MTP Q8_0 2,01 Go) ; MTP BF16 3,76 Go. Ces tailles incluent le PLE (en IQ4_NL), chargé à la demande depuis le disque. mmproj vision en Q8_0.
@@ -167,8 +167,8 @@ Ordre des formes : ggml (`ne0` = dimension contiguë en premier). « DeltaNet (3
 | `blk.{i}.nextn.hc_head_up.weight` | 40 | [256, 8192] Q4_0 | 1.1 Mio |
 | `blk.{i}.nextn.hnorm.weight` | 40 | [8192] F32 | 0.0 Mio |
 
-## Blocs : formules exactes (hyper-connections, DeltaNet, QSA, MoE, PLE)
-Vérifié le 2026-12-25 dans deux implémentations indépendantes, qui concordent :
+## Blocs : formules exactes (hyper-connections, DeltaNet, QSA, MoE, PLE, MTP)
+Vérifié le 2026-12-25 dans deux implémentations indépendantes, qui concordent (sources différentes pour le MTP, voir sa section) :
 - **HF** : `modeling_qwen4_moe.py` de transformers **v5.27.1** (`7c10499824af65dad91c0f7e0122ab6282d5994c`), dossier `src/transformers/models/qwen4_moe/`. C'est la classe du `config.json` officiel (`model_type: qwen4_moe`). Ne pas confondre avec les dossiers voisins `qwen4` et `qwen4_exp`, prévus pour d'autres `model_type`.
 - **llama.cpp** : sous-module b13186 (`d3178706`). Sauf mention contraire, les lignes sont celles de `src/models/qwen4exp.cpp`.
 
@@ -424,6 +424,68 @@ Une table Q8_0 baisserait donc la KLD d'environ 6 % pour 10 Go de disque en plus
 
 Sources : HF `:750-908` (constantes et hachage), `:912-991` (bloc), `:1550-1553` (ajout au résidu), `configuration_qwen4_moe.py:63-65` et `conversion_mapping.py:2617-2619` (128 parts) ; llama.cpp `:1428-1499` (hachage), `:1536-1557` (lecture), `:1559-1643` (bloc), `src/llama-impl.cpp:22` (lecture anticipée) ; [Unsloth](https://unsloth.ai/docs/models/qwen4), « Engram Table Swaps », lu le 2026-12-25.
 
+### MTP (proposition de tokens, bloc d'indice 40)
+Un bloc de plus, identique à une couche QSA + MoE du modèle, qui propose le token suivant à partir du résidu du modèle principal. Il sert au décodage spéculatif : le modèle principal vérifie, donc une erreur du MTP coûte du temps, jamais de la qualité.
+
+transformers **ignore** ces poids (`modeling_qwen4_moe.py:1002`). La section repose donc sur trois autres implémentations, qui concordent : llama.cpp (b13186), vLLM (v0.35.0, `vllm/models/qwen4_exp/nvidia/mtp.py`) et SGLang (v1.0.1, `python/sglang/srt/models/qwen4_exp_mtp.py`).
+
+**Réponses aux questions ouvertes**
+
+| Question | Réponse |
+|---|---|
+| Quel hidden state ? | Le résidu `R` à la sortie de la couche 39, **avant** le mélangeur final. |
+| Quel flux ? | **Les 4** : `[4 × 2048]`, soit 8 192 valeurs par token. |
+| Cache KV propre ? | **Oui.** K, V et clés d'indexer du bloc 40, séparés de ceux du modèle. Aucun état récurrent. |
+| Partage de l'indexer ? | Le MTP a **son propre indexer** (poids `blk.40.indexer.*`) et ne réutilise jamais la sélection du modèle principal. Le « partage » concerne les étapes du MTP entre elles, voir ci-dessous. |
+
+**Une étape**
+```
+MTP(h, tok, p) :            # tok = token de rang p, h = R du rang p-1 [4 × 2048]
+    a    = aplatir(h) / sqrt(moyenne(h²) + 1e-6) ⊙ γ_h        # UNE seule norme sur les 8192 valeurs
+    e    = norme(embedding(tok)) ⊙ γ_e                        # [2048]
+    R[s] = W_eh · (e ‖ a[s])           pour chaque flux s     # = W_e · e + W_h · a[s], mêmes poids pour les 4 flux
+
+    x, w = HC_mix(R ; blk.40.hc_attn_*) ;  R = HC_combine(R, QSA(x) au rang p, w)
+    x, w = HC_mix(R ; blk.40.hc_ffn_*)  ;  R = HC_combine(R, MoE(x), w)
+
+    logits = LM_head · HC_mix(R ; blk.40.nextn.hc_head_*)     # propose le token de rang p+1
+    renvoyer logits, R                                        # R devient le h de l'étape suivante
+```
+⚠️ La norme de `h` porte sur les **8 192** valeurs ensemble, alors que toutes les normes des hyper-connections se font par flux. Avec une norme par flux, le résultat est faux (écart relatif de 100 % sur notre essai, avec 4 flux aléatoires d'amplitudes différentes).
+
+**Enchaînement dans llama.cpp** (`common/speculative.cpp`)
+1. **Proposer** (`draft`, l. 2275) : étape 1 avec le vrai `h` du dernier token vérifié ; étape 2 avec le `R` rendu par l'étape 1, et ainsi de suite.
+2. **Effacer** du cache du MTP les positions proposées (`tools/server/server-context.cpp:3941`), car elles viennent d'un `h` approché.
+3. **Vérifier** : le modèle principal traite le dernier token et les k propositions.
+4. **Rattraper** (`process`, l. 2128) : le MTP repasse sur ces tokens avec les **vrais** `h`, sans LM head. Le prompt entier passe aussi par là.
+5. **Accepter** (`accept`, l. 2441) : garder le `h` du dernier token accepté pour le tour suivant.
+
+**Partage de la sélection QSA entre étapes** (`index_share_for_mtp_iteration`) : l'étape 1 choisit les blocs, les suivantes reprennent ce choix.
+- vLLM : possible, avec la valeur lue dans la configuration du modèle, `False` si la clé est absente. Elle est absente du `config.json` officiel ; la recette vLLM du modèle (branche `main`) l'active par option.
+- SGLang : la classe de configuration la met à `True` par défaut.
+- llama.cpp : non, chaque étape refait sa sélection.
+- Ce réglage change les propositions, pas le texte final. Pour nous, c'est une option à mesurer en M3.2 (temps gagné contre taux d'acceptation).
+
+| Symbole | Tenseur GGUF (`blk.40.`) | Forme |
+|---|---|---|
+| W_eh | `nextn.eh_proj` | [2048 × 4096], colonnes 0-2047 = W_e (`mtp.fc_embedding`), 2048-4095 = W_h (`mtp.fc_hidden`) |
+| γ_e, γ_h | `nextn.enorm`, `nextn.hnorm` | [2048], [8192], déjà sous la forme 1 + w |
+| mélangeur final | `nextn.hc_head_{norm,down,up}` | mêmes formes que `output_hc_*` |
+| bloc | `attn_*`, `indexer.*`, `ffn_*`, `hc_*` | mêmes formes que la couche 39 |
+| embedding, LM head | `token_embd`, `output` du sidecar | copies en Q4_0 : le checkpoint HF n'a qu'un exemplaire, partagé avec le modèle |
+
+**Coût** (calculé depuis l'en-tête du sidecar Q4_0, non mesuré)
+- **Lu par étape** : 351 Mo, soit ~11 % des 3,27 Go d'un token du modèle. La LM head en fait 286 Mo à elle seule.
+- **VRAM** : 1,08 Go pour tout garder, soit autant que ~600 experts du modèle. L'embedding (286 Mo, une ligne lue) peut rester en RAM.
+- **Cache** : 2 Ko par token pour K et V en fp16, soit 0,13 Go à 64K, plus les clés d'indexer.
+
+**Conséquences pour notre moteur**
+1. Garder `R` (32 Ko par token en fp32) pour **chaque** token vérifié, sur le GPU : on ne sait lequel servira qu'après l'acceptation.
+2. Après un rejet, le MTP n'a qu'un cache à tronquer. C'est l'état du DeltaNet et du PLE, dans le modèle principal, qui demande un vrai retour arrière.
+3. La précision du MTP ne joue que sur le taux d'acceptation : le Q4_0 ne touche pas à la Règle n°2.
+
+Sources : llama.cpp `:323-335` (tenseurs), `:566-569` (`R` transmis), `:591-684` (graphe), `src/llama-model.cpp:3499-3506` (cache propre), `conversion/qwen4exp.py:190-196` (`eh_proj`) ; vLLM `mtp.py:222-260`, `:289-300`, `:321-377`, `vllm/v1/worker/gpu/spec_decode/mtp/speculator.py:31-39`, `vllm/config/speculative.py:1078` ; SGLang `qwen4_exp_mtp.py:80-122`, `configs/qwen4_exp.py:40`.
+
 ### Contrôles effectués
 **Exécution** (2026-12-25) : une version naïve de ces pseudo-codes a été comparée au code HF (v5.27.1, PyTorch CPU, fp32), avec des poids aléatoires et les vraies dimensions, sauf 32 experts au lieu de 256 et un budget QSA réduit à 64 tokens.
 - Écart relatif maximal ≤ 9e-7 pour HC, DeltaNet (70 tokens, têtes dans l'ordre GGUF), MoE et QSA (hors égalités).
@@ -440,6 +502,8 @@ Le 2026-12-25, de petits tenseurs F32 du GGUF ggml-org ont été comparés à ce
 Même contrôle pour QSA sur les couches 3 et 39 : écart nul pour `indexer.{q,k}_proj` (BF16, lignes 0-511 et 512-639 de `index_qk_proj`), `indexer.{q,k}_norm` et `attn_{q,k}_norm` = 1 + w.
 
 Table PLE : 8 lignes du GGUF, prises dans plusieurs têtes et aux limites des 128 parts, comparées à la même ligne du checkpoint : cosinus de 0,997 à chaque fois, contre 0,2 au plus avec une ligne voisine. L'ordre des lignes est donc le bon, et l'écart est celui de l'IQ4_NL. `ple_norm_*` = 1 + w et `ple_conv1d` : écart nul.
+
+Sidecar MTP (Q4_0) : écart **nul** avec le checkpoint actuel (`c93e56b8`, 8 décembre) pour `nextn.hnorm`, `nextn.enorm` et `nextn.hc_head_norm` = 1 + w, contre 0,05 à 0,19 avec celui du 4 décembre. Notre fichier contient donc bien le MTP **mis à jour le 7 décembre** par Qwen. `eh_proj` : cosinus de 0,998 dans l'ordre (embedding, hidden), 0,00 dans l'ordre inverse. La fusion d'entrée, exécutée avec les vrais poids, donne le même résultat que la fonction de SGLang à 1e-6 près. Le reste du bloc MTP n'a pas été exécuté : il réutilise les blocs contrôlés plus haut.
 
 Non contrôlé de cette façon : les autres tenseurs quantifiés et les autres tenseurs BF16 (projections, experts). Leur transformation est lue dans le code du convertisseur.
 
@@ -462,9 +526,30 @@ Sous-module `third_party/llama.cpp`, figé sur le tag **b13186** (`d3178706c44cc
 | LM head (le mélangeur HC final sert d'output norm) | `src/models/qwen4exp.cpp:577-586` |
 | Kernel CUDA fusionné des HC (partagé avec DeepSeek-V4) | `ggml/src/ggml-cuda/dsv4-hc.cu` |
 
+## Comptage des paramètres
+Compté le 2026-12-25 depuis les formes des 1 466 tenseurs du checkpoint HF (`c93e56b8`).
+
+| Partie | Paramètres | Lus par token |
+|---|---|---|
+| Experts routés | 32,212 B | 1,007 B (8 sur 256) |
+| DeltaNet | 1,012 B | 1,012 B |
+| LM head | 0,509 B | 0,509 B |
+| Embedding | 0,509 B | une ligne |
+| Hyper-connections | 0,343 B | 0,343 B |
+| Attention QSA + indexer | 0,286 B | 0,286 B |
+| Expert partagé + routeurs | 0,147 B | 0,147 B |
+| PLE, hors table | 0,021 B | 0,021 B |
+| **Cœur** | **35,04 B** | **3,32 B** |
+| Table PLE | 20,480 B | 16 lignes |
+| MTP | 0,859 B | hors modèle principal |
+| Vision | 0,447 B | hors périmètre |
+
+- **3,8B actifs** (blog HF) : cœur sans les experts non routés, **embedding compté en entier** = 3,832 B, soit 0,8 % d'écart.
+- **3B actifs** (fiche officielle) : le même compte **sans embedding ni LM head** donne 2,81 B, qui s'arrondit à 3. C'est notre explication : la fiche ne dit pas ce qu'elle compte.
+- **2B pour le MTP** (fiche officielle) : le checkpoint n'en contient que 0,86 B. En ajoutant une copie de l'embedding et de la LM head, on trouve 1,88 B, ce que contient le GGUF MTP en BF16 (3,76 Go). Explication probable, non confirmée.
+- Pour la vitesse, le chiffre utile est **3,32 B** : ce qui est vraiment lu à chaque token.
+
 ## Questions ouvertes (à résoudre en lisant le code)
-- Écart 3B / 3,8B actifs : qu'est-ce qui est compté ?
-- MTP : quelles entrées (hidden state final ? quel flux ?), cache KV propre, partage de l'indexer (`index_share_for_mtp_iteration` côté vLLM).
 - Noms exacts des tenseurs dans le GGUF `qwen4exp` (enum dans `src/llama-arch.h`, chargement dans `src/models/qwen4exp.cpp:176`).
 
 ## Sources
@@ -472,6 +557,8 @@ Sous-module `third_party/llama.cpp`, figé sur le tag **b13186** (`d3178706c44cc
 - https://huggingface.co/Qwen/Qwen4-35B-A3B/blob/main/config.json
 - https://github.com/huggingface/transformers/blob/v5.27.1/src/transformers/models/qwen4_moe/modeling_qwen4_moe.py
 - https://unsloth.ai/docs/models/qwen4
+- https://github.com/vllm-project/vllm/blob/v0.35.0/vllm/models/qwen4_exp/nvidia/mtp.py
+- https://github.com/sgl-project/sglang/blob/v1.0.1/python/sglang/srt/models/qwen4_exp_mtp.py
 - https://huggingface.co/ggml-org/Qwen4-35B-A3B-GGUF
 - https://computingforgeeks.com/run-qwen4-35b-a3b-locally/
 - https://huggingface.co/unsloth/Qwen4-35B-A3B-GGUF/discussions/43
