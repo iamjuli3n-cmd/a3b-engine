@@ -16,7 +16,7 @@ Le moteur n'améliore pas l'intelligence du modèle : il exécute les mêmes cal
 - CPU : AMD Ryzen 5 5600X (Zen 3, 6 cœurs / 12 threads). SIMD : AVX2 + FMA. **Pas d'AVX-512, pas d'AVX-VNNI.**
 - RAM : 32 Go DDR4 G.Skill 3600 MT/s, dual channel (~57 Go/s théoriques, à mesurer en effectif).
 - Stockage : un seul SSD NVMe, partagé entre Windows et Linux.
-- OS : **Ubuntu 24.04 LTS en dual-boot** (partition de ≥ 250 Go) pour le développement, le profilage et les benchs. Windows 11 sur l'autre partition. Un **portage Windows natif** est prévu plus tard : éviter les dépendances Linux-only inutiles. WSL2 est écarté (mmap lent depuis NTFS, ncu restreint, couche de plus).
+- OS : **Ubuntu 24.04 LTS en dual-boot** (partition de 120 Go, besoin estimé à ~90 Go) pour le développement, le profilage et les benchs. Windows 11 sur l'autre partition. Un **portage Windows natif** est prévu plus tard : éviter les dépendances Linux-only inutiles. WSL2 est écarté (mmap lent depuis NTFS, ncu restreint, couche de plus).
 - Au premier lancement sur la tour : vérifie ces infos (`nvidia-smi`, `nvcc --version`, `lscpu`, `free -h`, `sudo dmidecode -t memory`, `df -h`) et corrige cette section si besoin.
 
 ## Usage visé

@@ -35,6 +35,7 @@ Format : contexte, options, choix, raison. Les décisions D-001 à D-018 sont is
   - WSL2 ajoute une couche, avec un mmap lent depuis NTFS et un ncu restreint.
   - Une clé USB est 10 à 50 fois plus lente que le NVMe et s'use vite, ce qui fausserait les benchs (mmap du modèle, PLE lu à la demande).
   - Une partition sur le même NVMe a les mêmes performances qu'un disque dédié.
+- **Modifié le 2026-12-25** : la partition passe de ≥ 250 Go à **120 Go**, car le besoin est estimé à ~90 Go (détail dans `docs/setup-dual-boot.md`) et l'utilisateur veut garder de la place sur son SSD. Un SSD externe reste possible ; le choix se fera selon la place libre sur la tour.
 
 ## D-006 — Rythme
 - **Choix** : ~8-10 h par semaine, un jalon visible toutes les ~2 semaines.

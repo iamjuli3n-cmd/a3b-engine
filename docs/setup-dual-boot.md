@@ -5,10 +5,26 @@ Résultat : au démarrage, un menu propose Ubuntu ou Windows. Windows reste inta
 
 ```
 Avant :  [ Windows ......................................... ]
-Après :  [ Windows ..................... ][ Ubuntu ≥ 250 Go ]
+Après :  [ Windows ..................... ][ Ubuntu : 120 Go ]
 ```
 
 Durée : ~1 h 30, la préparation comprise. Fais-le sans te presser.
+
+## Place nécessaire
+Estimation du 2026-12-25, à corriger avec un vrai relevé (`df -h`) une fois la tour installée.
+
+| Contenu | Place | Origine du chiffre |
+|---|---|---|
+| Poids du modèle (Q4_K_M + MTP) | 34 Go | tailles exactes des fichiers |
+| CUDA 13.5 | 8 Go | tailles annoncées par les paquets NVIDIA |
+| Ubuntu et outils | ~15 Go | estimation |
+| Compilations et profils | ~10 Go | estimation |
+| Logits du contrôle de qualité, supprimables ensuite | jusqu'à 24 Go | calcul |
+| **Total** | **~90 Go** | |
+
+**Prévoir 120 Go**, pour garder de la marge. Moins de 100 Go serait trop juste, et agrandir la partition plus tard est pénible. Le second format de poids (M6) demanderait de la place en plus.
+
+**La clé USB ne sert qu'à installer** : Ubuntu tourne ensuite depuis un vrai disque. Un SSD externe en USB 3 est possible si le SSD interne est trop plein, mais le modèle se charge plus lentement et la lecture du PLE à chaque token peut fausser les mesures.
 
 ---
 
@@ -32,13 +48,13 @@ Windows 11 chiffre souvent le disque sans prévenir (« chiffrement de l'apparei
 *Panneau de configuration → Options d'alimentation → Choisir l'action des boutons d'alimentation → Modifier des paramètres actuellement non disponibles* → décoche **Activer le démarrage rapide**.
 Sans ça, Windows laisse son disque « à moitié endormi » et verrouillé.
 
-### 1.4 Libérer 250 Go (réduire la partition Windows)
+### 1.4 Libérer 120 Go (réduire la partition Windows)
 1. Clic droit sur le menu Démarrer → **Gestion des disques**.
 2. Clic droit sur la partition `C:` → **Réduire le volume**.
-3. Quantité d'espace à réduire : `256000` Mo (≈ 250 Go) → **Réduire**.
+3. Quantité d'espace à réduire : `122880` Mo (= 120 Go) → **Réduire**.
 4. Un bloc **« Non alloué »** apparaît. **Ne le formate pas** : l'installateur d'Ubuntu s'en chargera.
 
-Si Windows propose moins que 250 Go (fichiers non déplaçables), désactive temporairement le fichier d'échange et l'hibernation, ou demande-moi.
+Si Windows propose moins que 120 Go (fichiers non déplaçables), désactive temporairement le fichier d'échange et l'hibernation, ou demande-moi.
 
 ### 1.5 Créer la clé USB d'installation
 1. Télécharge l'ISO **Ubuntu 24.04 LTS Desktop** sur https://ubuntu.com/download/desktop (~6 Go). Prends la dernière version 24.04.x.
