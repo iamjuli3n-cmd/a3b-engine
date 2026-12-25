@@ -128,14 +128,18 @@ Après la mise à jour, `--moe-cache-fit` devient le point de départ du balayag
 # 1. Référence CPU
 ./build/bin/llama-perplexity -m $M -f eval.txt -c 512 --chunks 32 \
     --device none -ngl 0 --kl-divergence-base kld-cpu.bin
-# 2. CUDA contre CPU
-./build/bin/llama-perplexity -m $M -c 512 --chunks 32 -ngl 99 -fa on \
+# 2. CUDA, mêmes texte et découpage
+./build/bin/llama-perplexity -m $M -f eval.txt -c 512 --chunks 32 -ngl 99 -fa on \
     -cmoe --moe-cache-mib 8192 --load-mode none \
-    --kl-divergence-base kld-cpu.bin --kl-divergence
+    --kl-divergence-base kld-cuda.bin
+# 3. Plancher, puis contrôle de notre moteur (qui écrira le même format)
+python tools/noise_floor.py measure kld-cpu.bin kld-cuda.bin --out plancher-512.json
+python tools/noise_floor.py check   kld-cpu.bin moteur.bin   --floor plancher-512.json
 ```
+- L'étape 2 écrit un second fichier au lieu d'utiliser `--kl-divergence`, qui n'affiche que des moyennes. Pour vérifier notre outil, relancer une fois l'étape 2 avec `--kl-divergence-base kld-cpu.bin --kl-divergence` : les KLD et le top-1 doivent concorder.
 - Le cache GPU est nécessaire à l'étape 2 : avec `-cmoe` seul, les experts seraient calculés par le CPU des deux côtés, et le bruit serait sous-estimé.
 - Flags propres à cette mesure (`common/arg.cpp`) : `--kl-divergence-base` `:2508`, `--kl-divergence` `:2501`, `--chunks` `:1740`, `--device` `:2725`.
 - Refaire une mesure à `-c 4096` : au-delà de 2 048 tokens, l'indexer QSA commence à écarter des blocs, ce qui ajoute une source de bruit.
-- **Taille du fichier de logits** : ~0,5 Mo par position évaluée (248 320 valeurs sur 16 bits), et la moitié de chaque bloc est évaluée. Soit ~4 Go pour 32 blocs de 512, et ~33 Go pour 32 blocs de 4 096 : réduire `--chunks` à 8 dans ce cas.
+- **Taille du fichier de logits** : ~0,5 Mo par position évaluée (248 320 valeurs sur 16 bits), et la moitié de chaque bloc est évaluée. Soit ~4 Go pour 32 blocs de 512, et ~33 Go pour 32 blocs de 4 096 : réduire `--chunks` à 8 dans ce cas. Compter le double, car on garde deux fichiers.
 - Résultat à noter dans `bench/RESULTS.md` : KLD moyenne, KLD au 99e centile, top-1 et rapport des perplexités.
 - Ordre de grandeur externe : KLD 0,046 et top-1 93,1 % entre CPU et Vulkan sur ce même Q4_K_M (issue llama.cpp #34491).
