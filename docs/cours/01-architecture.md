@@ -74,6 +74,15 @@ Une fois normalisés, les deux flux ont la même taille : le petit compte autant
 
 L'écriture se fait dans le résidu **d'origine**, pas dans la version normalisée. La norme ne sert qu'à lire.
 
+**Et si on oubliait la norme ?** Avec les mêmes portes, on lirait `x` = [1,37 ; 0,90]. Le flux 0 seul donnerait [1,35 ; 1,00] : le flux 1 ne compte presque plus. Le dégât est **à la lecture**. À l'écriture, il y aurait toujours 4 flux, chacun avec son poids.
+
+| | Lire (avant le bloc) | Écrire (après le bloc) |
+|---|---|---|
+| Ce qui se passe | 4 flux → une entrée `x` | une sortie `y` → 4 flux |
+| Ce qui dose | les portes `G`, entre 0 et 1 | les poids `w`, entre 0 et 2 |
+| Flux utilisés | normalisés | d'origine |
+| Les flux changent ? | non | oui, et c'est là qu'ils se séparent |
+
 ### Le calcul des portes, et l'astuce du rang faible
 Il faut 8 192 portes (4 × 2 048), calculées à partir de 8 192 valeurs. Une matrice directe aurait 67 millions de paramètres, et il en faudrait 81. Le modèle passe donc par un goulot de 256 valeurs :
 ```
