@@ -69,20 +69,17 @@ Si Windows propose moins que 250 Go (fichiers non déplaçables), désactive tem
 Ouvre un terminal (Ctrl+Alt+T) :
 ```bash
 sudo apt update && sudo apt full-upgrade -y
-nvidia-smi          # doit afficher la RTX 5060 Ti 16 Go, un driver >= 570 et « CUDA Version » >= 12.8
+nvidia-smi          # doit afficher la RTX 5060 Ti 16 Go, un driver >= 580 (demandé par CUDA 13.x)
 lscpu | grep -E "Model name|Flags" | head -2
 free -h             # ~31 Go
 df -h /             # ~245 Go
 ```
 Si `nvidia-smi` ne répond pas, installe le driver recommandé : `sudo ubuntu-drivers install`, puis redémarre.
 
-> **Blackwell (RTX 50xx)** : NVIDIA n'y supporte que les modules noyau **« open »**. Le paquet doit être un `nvidia-driver-XXX-open` (XXX ≥ 570). Vérifie avec `ubuntu-drivers devices` avant d'installer ; si c'est la variante propriétaire qui est proposée, installe explicitement la variante `-open`.
+> **Blackwell (RTX 50xx)** : NVIDIA n'y supporte que les modules noyau **« open »**. Le paquet doit être un `nvidia-driver-XXX-open` (XXX ≥ 580, demandé par CUDA 13.x). Vérifie avec `ubuntu-drivers devices` avant d'installer ; si c'est la variante propriétaire qui est proposée, installe explicitement la variante `-open`.
 
-## Étape 6 — Ensuite (on le fera ensemble avec Claude Code)
-1. Installer git, CMake, build-essential, Python (venv/uv) et le **CUDA Toolkit ≥ 12.8** (minimum pour sm_120). Je vérifierai d'abord la version compatible avec le driver au moment de l'installation.
-2. Installer Claude Code sur Ubuntu.
-3. Copier ce dossier (`CLAUDE.md` + `docs/`) sur la tour, par exemple dans `~/a3b-engine`.
-4. Lancer la phase 0.
+## Étape 6 — Ensuite
+Suivre `docs/setup-tour.md` : outils, CUDA, llama.cpp, poids du modèle et relevé de la machine, avec un script par étapes. Installer aussi Claude Code sur Ubuntu.
 
 ## En cas de pépin
 - **Écran BitLocker au démarrage de Windows** : entre la clé de l'étape 1.2.

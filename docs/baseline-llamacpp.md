@@ -69,7 +69,7 @@ Principes : **qualité de référence** (pas de cache KV quantifié, Règle 2), 
 
 ```bash
 M=models/Qwen4-35B-A3B-Q4_K_M-00001-of-00003.gguf   # les fichiers 00002/00003 sont chargés automatiquement
-./build/bin/llama-bench -m $M -ngl 99 -fa 1 -t 6 \
+build-llama/bin/llama-bench -m $M -ngl 99 -fa 1 -t 6 \
     -ncmoe 12,14,16,18,20,22 \
     -d 32768,65536 -p 0 -n 128 -r 5 -o jsonl
 ```
@@ -77,7 +77,7 @@ M=models/Qwen4-35B-A3B-Q4_K_M-00001-of-00003.gguf   # les fichiers 00002/00003 s
 
 ### 3.2 Décodage avec le cache d'experts : balayage avec `llama-server`
 ```bash
-./build/bin/llama-server -m $M -ngl 99 -fa on -t 6 -np 1 -c 32768 --jinja \
+build-llama/bin/llama-server -m $M -ngl 99 -fa on -t 6 -np 1 -c 32768 --jinja \
     -cmoe --moe-cache-mib <M> --moe-cache-cpu-share <S> \
     --load-mode <L> --lazy-mode auto --cache-ram 0
 ```
@@ -90,7 +90,7 @@ Tous les experts partent en RAM (`-cmoe`), et la VRAM libre va au cache. Balayag
 Mesure, pour chaque point du balayage (`eval.txt` : partie évaluation du corpus) :
 ```bash
 python bench/bench_server.py --name "llama.cpp, cache <M>, part CPU <S>" --prompt eval.txt --depth 32768 \
-    --out bench/raw/llama-<M>-<S>.json -- ./build/bin/llama-server -m $M ... -lv 4
+    --out bench/raw/llama-<M>-<S>.json -- build-llama/bin/llama-server -m $M ... -lv 4
 ```
 Pour la ligne officielle : `--depth 32768 65536 --trace traces/<session>.jsonl`, avec `-c` ≥ 65 792. `-lv 4` donne le taux de succès réel du cache d'experts.
 - **Le cache est plus grand que `--moe-cache-mib`** (b13708, `src/llama-moe-cache.cpp:2645`) : les dernières couches sont déplacées dans la mémoire réservée au prefill, inutilisée pendant le décodage. Il y a donc deux réservoirs séparés. Le journal le dit : `moved N layers … to the compute buffer`. Vérifié sur un modèle jouet : `tools/moe_cache_sim.py` retrouve exactement les 286 défauts annoncés avec ce partage, contre 1 593 sans lui. Idée à garder pour notre moteur.
@@ -136,10 +136,10 @@ Après la mise à jour, `--moe-cache-fit` devient le point de départ du balayag
 
 ```bash
 # 1. Référence CPU
-./build/bin/llama-perplexity -m $M -f eval.txt -c 512 --chunks 32 \
+build-llama/bin/llama-perplexity -m $M -f eval.txt -c 512 --chunks 32 \
     --device none -ngl 0 --kl-divergence-base kld-cpu.bin
 # 2. CUDA, mêmes texte et découpage
-./build/bin/llama-perplexity -m $M -f eval.txt -c 512 --chunks 32 -ngl 99 -fa on \
+build-llama/bin/llama-perplexity -m $M -f eval.txt -c 512 --chunks 32 -ngl 99 -fa on \
     -cmoe --moe-cache-mib 8192 --load-mode none \
     --kl-divergence-base kld-cuda.bin
 # 3. Plancher, puis contrôle de notre moteur (qui écrira le même format)
