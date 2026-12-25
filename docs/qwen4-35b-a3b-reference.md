@@ -500,7 +500,7 @@ Sources : llama.cpp `:323-335` (tenseurs), `:566-569` (`R` transmis), `:591-684`
 **Contre llama.cpp** (2026-12-25, #20) : le modèle entier, réécrit en NumPy depuis ces pseudo-codes, a été comparé étape par étape aux calculs de llama.cpp b13708 (processeur) sur le Qwen4 miniature (#19 : 8 couches, 16 experts, poids aléatoires en F32, 150 tokens, routage imposé).
 - Écart relatif ≤ 2e-6 sur toutes les étapes des couches 0 à 2, PLE compris, et ≤ 1e-5 ensuite, sauf autour de l'attention (≤ 1e-4), où K et V sont arrondis en fp16.
 - Logits : KLD moyenne **5e-12**, top-1 100 %, aucun routage différent sur 1 200. Une sélection QSA sur 300 diffère : une égalité à 0, le cas de D-032.
-- Le MTP n'est pas couvert.
+- MTP, sur les mêmes 150 tokens avec les vrais résidus du modèle : KLD moyenne **4,6e-12**, top-1 100 %. Étape suivante, enchaînée avec son propre résidu : 6,6e-13. Avec une norme de `h` par flux au lieu d'une seule, la KLD monte à 1,1e-5 : la fiche a la bonne version.
 
 ### Ce que llama.cpp arrondit en plus des poids
 Mesuré le 2026-12-25 (b13708, #20), une multiplication à la fois, avec l'entrée exacte de llama.cpp. Avec un poids quantifié, llama.cpp arrondit aussi **le vecteur d'entrée**, et la façon dépend du processeur et du nombre de tokens par passe. Écart relatif sans tenir compte de cet arrondi : 5e-3 à 2e-2. En le reproduisant : ≤ 1e-6, sauf mention contraire.

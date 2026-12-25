@@ -8,8 +8,10 @@ import asyncio
 import base64
 import hashlib
 import json
+import os
 import socket
 import threading
+import time
 
 import requests
 from aiohttp import web
@@ -106,11 +108,21 @@ def test_proxy_transmet_et_enregistre(tmp_path):
     assert rec["request"]["headers"]["x-api-key"] == "<redacted>"
 
 
+def first_record(path, timeout=10):
+    """Le proxy écrit l'échange juste après avoir fini de répondre : le client peut arriver avant."""
+    end = time.monotonic() + timeout
+    while time.monotonic() < end:
+        if os.path.exists(path) and open(path, "rb").read().endswith(b"\n"):
+            return load(path)[0]
+        time.sleep(0.01)
+    raise AssertionError("aucun échange enregistré")
+
+
 def test_rejeu_corps_identique_a_l_octet(tmp_path):
     with Servers(tmp_path / "traces") as s:
         requests.post(f"http://127.0.0.1:{s.px_port}/v1/messages", data=BODY,
                       headers={"content-type": "application/json", "x-api-key": "sk-SECRET"})
-        rec = load(s.recorder.path)[0]
+        rec = first_record(s.recorder.path)
         # on rejoue la requête n°1 directement vers l'amont factice
         out = replay(rec, f"http://127.0.0.1:{s.up_port}")
     assert out["status"] == 200 and out["t_first_byte"] is not None
