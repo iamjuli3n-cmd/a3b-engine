@@ -87,7 +87,13 @@ Tous les experts partent en RAM (`-cmoe`), et la VRAM libre va au cache. Balayag
 3. **S** ∈ {0, 0.25, 0.5, 0.75, 1}, au meilleur M.
 4. `-ub` ∈ {512, 1024, 2048} et `-t` ∈ {5, 6, 12}, au meilleur couple (M, S).
 
-Mesure : tok/s en décodage sur un prompt de 32K, médiane de 5 runs, par un script de bench (M0.3). `scripts/moe-cache-tune.py`, déjà présent dans b13186, automatise une partie du balayage et sert de contrôle.
+Mesure, pour chaque point du balayage (`eval.txt` : partie évaluation du corpus) :
+```bash
+python bench/bench_server.py --name "llama.cpp, cache <M>, part CPU <S>" --prompt eval.txt --depth 32768 \
+    --out bench/raw/llama-<M>-<S>.json -- ./build/bin/llama-server -m $M ... -lv 4
+```
+Pour la ligne officielle : `--depth 32768 65536 --trace traces/<session>.jsonl`, avec `-c` ≥ 65 792. `-lv 4` donne le taux de succès réel du cache d'experts.
+- **Le cache est plus grand que `--moe-cache-mib`** (b13708, `src/llama-moe-cache.cpp:2645`) : les dernières couches sont déplacées dans la mémoire réservée au prefill, inutilisée pendant le décodage. Il y a donc deux réservoirs séparés. Le journal le dit : `moved N layers … to the compute buffer`. Vérifié sur un modèle jouet : `tools/moe_cache_sim.py` retrouve exactement les 286 défauts annoncés avec ce partage, contre 1 593 sans lui. Idée à garder pour notre moteur.
 - **RAM** : `none` charge ~17,4 Gio (experts et `token_embd`) en mémoire épinglée. Le PLE reste lu à la demande, car `lazy-mode auto` fonctionne aussi hors mmap (`src/llama-model-loader.cpp:1592`). Vérifier avec `free -h`, et couper le swap (D-017).
 - `--cache-ram 0` pour les benchs de décodage (8 Go de RAM rendus). Pour le TTFT sur la trace Claude Code, faire une **variante avec cache de prompts** (c'est l'équivalent de notre cache de préfixes).
 - **Ordre de grandeur externe**, non reproduit (`arczhi/5060ti-qwen4`, RTX 5060 Ti 16 Go, Ryzen 9 9950X, KV q8_0, MTP, prompt de ~1 500 tokens) : 49 tok/s sans cache, 67 avec `-ncmoe 24` et 2 Gio, 127 avec `-cmoe` et 10 Gio. L'ancienne grille s'arrêtait à 3 Gio.
@@ -140,6 +146,7 @@ Après la mise à jour, `--moe-cache-fit` devient le point de départ du balayag
 python tools/noise_floor.py measure kld-cpu.bin kld-cuda.bin --out plancher-512.json
 python tools/noise_floor.py check   kld-cpu.bin moteur.bin   --floor plancher-512.json
 ```
+- **Outil vérifié** le 2026-12-25 contre b13708, sur un modèle jouet (stories15M MoE, CPU contre CUDA) : mêmes KLD moyenne (0,002298), maximum (0,019129) et top-1 (94,455 %) que `--kl-divergence`. Écart de 0,15 % sur le 99e centile, à cause du stockage 16 bits des deux côtés.
 - L'étape 2 écrit un second fichier au lieu d'utiliser `--kl-divergence`, qui n'affiche que des moyennes. Pour vérifier notre outil, relancer une fois l'étape 2 avec `--kl-divergence-base kld-cpu.bin --kl-divergence` : les KLD et le top-1 doivent concorder.
 - Le cache GPU est nécessaire à l'étape 2 : avec `-cmoe` seul, les experts seraient calculés par le CPU des deux côtés, et le bruit serait sous-estimé.
 - Flags propres à cette mesure (`common/arg.cpp`) : `--kl-divergence-base` `:2508`, `--kl-divergence` `:2501`, `--chunks` `:1740`, `--device` `:2725`.

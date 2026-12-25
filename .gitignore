@@ -42,3 +42,6 @@ Thumbs.db
 
 # Traces Claude Code (prompts et code personnels) : jamais dans le repo
 traces/
+
+# Journaux de bench (les résultats JSON, eux, sont versionnés)
+bench/raw/*.log

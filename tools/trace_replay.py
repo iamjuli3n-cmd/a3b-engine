@@ -38,8 +38,15 @@ def request_body(rec: dict) -> bytes:
     return body
 
 
-def replay(rec: dict, target: str, extra_headers: dict | None = None, timeout: float = 600) -> dict:
-    """Renvoie la requête et mesure le temps jusqu'au premier octet et jusqu'à la fin."""
+def replay(rec: dict, target: str, extra_headers: dict | None = None, timeout: float = 600,
+           stop_at_first_token: bool = False) -> dict:
+    """Renvoie la requête et mesure le temps jusqu'au premier octet, au premier token et à la fin.
+
+    Le premier octet ne suffit pas : le serveur peut envoyer `message_start` avant
+    d'avoir calculé quoi que ce soit. Le premier token est le premier événement
+    `content_block_delta` (API Anthropic en streaming ; None sinon).
+    Avec `stop_at_first_token`, on coupe la connexion dès qu'il arrive.
+    """
     body = request_body(rec)
     headers = {k: v for k, v in rec["request"]["headers"].items()
                if k.lower() not in SKIP and v != "<redacted>"}
@@ -47,13 +54,24 @@ def replay(rec: dict, target: str, extra_headers: dict | None = None, timeout: f
     t0 = time.perf_counter()
     with requests.request(rec["method"], target.rstrip("/") + rec["path"], data=body,
                           headers=headers, stream=True, timeout=timeout) as r:
-        first = None
+        if stop_at_first_token and r.status_code == 200 and "chunked" not in r.headers.get("transfer-encoding", ""):
+            # `requests` ne rendrait la main qu'à la fin de la réponse : la mesure serait fausse sans le dire
+            raise ValueError("réponse sans « Transfer-Encoding: chunked » : temps du premier token non mesurable")
+        first = first_token = None
         n = 0
+        head = b""
         for chunk in r.iter_content(chunk_size=None):
+            now = time.perf_counter() - t0
             if chunk and first is None:
-                first = time.perf_counter() - t0
+                first = now
             n += len(chunk)
-        return {"index": rec["index"], "status": r.status_code, "t_first_byte": first,
+            if first_token is None:
+                head += chunk
+                if b"event: content_block_delta" in head:
+                    first_token = now
+                    if stop_at_first_token:
+                        break
+        return {"index": rec["index"], "status": r.status_code, "t_first_byte": first, "t_first_token": first_token,
                 "t_total": time.perf_counter() - t0, "bytes": n, "body_sha256": hashlib.sha256(body).hexdigest()}
 
 
